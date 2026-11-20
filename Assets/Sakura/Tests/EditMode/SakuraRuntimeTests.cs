@@ -1,0 +1,83 @@
+using System.IO;
+using NUnit.Framework;
+using Newtonsoft.Json.Linq;
+using Sakura.Unity;
+
+namespace Sakura.Unity.Tests
+{
+    public sealed class SakuraRuntimeTests
+    {
+        [Test]
+        public void BargeInRequiresSustainedNearEndSpeech()
+        {
+            var detector = new SakuraVoice.BargeInDetector();
+            for (int i = 0; i < 20; i++) Assert.AreEqual(SakuraVoice.BargeInState.Idle, detector.Push(.01f, .1f, .02f));
+            Assert.IsTrue(detector.Armed);
+            Assert.AreEqual(SakuraVoice.BargeInState.Confirmed, detector.Push(.2f, .1f, .3f));
+        }
+
+        [Test]
+        public void BargeInDoesNotConfirmOnPlaybackOnly()
+        {
+            var detector = new SakuraVoice.BargeInDetector();
+            for (int i = 0; i < 30; i++) Assert.AreNotEqual(SakuraVoice.BargeInState.Confirmed, detector.Push(.02f, .2f, .02f));
+        }
+
+        [Test]
+        public void EchoGuardRejectsPlaybackWordsInsideItsWindow()
+        {
+            var guard = new SakuraVoice.PlaybackEchoGuard();
+            guard.Remember("hello there my friend", 10f);
+            Assert.IsTrue(guard.Matches("hello there my friend", 11f));
+            Assert.IsFalse(guard.Matches("hello there my friend", 80f));
+            Assert.IsFalse(guard.Matches("something completely different", 11f));
+        }
+
+        [Test]
+        public void WakeCommandKeepsUnicodeAndRejectsPartialPhrase()
+        {
+            Assert.AreEqual("नमस्ते", SakuraVoice.ExtractWakeCommand("Hey, Sakura! नमस्ते", "hey sakura"));
+            Assert.IsNull(SakuraVoice.ExtractWakeCommand("they sakurana", "hey sakura"));
+        }
+
+        [Test]
+        public void SpeechInterruptParsesStopAndWait()
+        {
+            Assert.AreEqual("", SakuraVoice.ParseSpeechInterrupt("stop", "hey sakura"));
+            Assert.AreEqual("", SakuraVoice.ParseSpeechInterrupt("wait a moment", "hey sakura"));
+            Assert.AreEqual("what is this", SakuraVoice.ParseSpeechInterrupt("stop what is this", "hey sakura"));
+        }
+
+        [Test]
+        public void WavEncoderWritesBoundedPcm()
+        {
+            byte[] wav = SakuraVoice.EncodeWav(new[] { -2f, -1f, 0f, 1f, 2f }, 16000);
+            using var reader = new BinaryReader(new MemoryStream(wav));
+            Assert.AreEqual("RIFF", new string(reader.ReadChars(4)));
+            reader.BaseStream.Position = 22;
+            Assert.AreEqual((short)1, reader.ReadInt16());
+            Assert.AreEqual(16000, reader.ReadInt32());
+            reader.BaseStream.Position = 40;
+            Assert.AreEqual(10, reader.ReadInt32());
+        }
+
+        [Test]
+        public void PluginRejectsMalformedOrOversizedMessages()
+        {
+            SakuraPluginBridge.ValidateMessage(new JObject { ["id"] = "1", ["command"] = "vts_state" });
+            Assert.Throws<System.ArgumentException>(() => SakuraPluginBridge.ValidateMessage(new JObject { ["id"] = "", ["command"] = "vts_state" }));
+            Assert.Throws<System.ArgumentException>(() => SakuraPluginBridge.ValidateMessage(new JObject { ["id"] = "1", ["command"] = "bad command" }));
+            Assert.Throws<System.ArgumentException>(() => SakuraPluginBridge.ValidateMessage(new JObject { ["id"] = "1", ["command"] = "vts_state", ["args"] = new JArray() }));
+        }
+
+        [Test]
+        public void MotionClockStopsAtDurationUnlessRepeating()
+        {
+            Assert.AreEqual(1f, SakuraLive2DMotions.SampleTime(1.5f, 1f, false, out bool finished));
+            Assert.IsTrue(finished);
+            Assert.AreEqual(.5f, SakuraLive2DMotions.SampleTime(1.5f, 1f, true, out finished), .0001f);
+            Assert.IsFalse(finished);
+            Assert.Throws<System.ArgumentException>(() => SakuraLive2DMotions.SampleTime(1f, 0f, false, out _));
+        }
+    }
+}
