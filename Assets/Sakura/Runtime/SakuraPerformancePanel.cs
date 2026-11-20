@@ -38,7 +38,7 @@ namespace Sakura.Unity
             Text("Pronunciation", body, "section-title");
             Text("Keep the real spelling in chat; change only how speech says a name.", body, "description");
             written = Field("Written name", body); spoken = Field("Say it as", body);
-            language = new DropdownField("Language", new List<string> { "All", "English", "Hindi", "Hinglish" }, 0); body.Add(language);
+            language = new DropdownField("Language", new List<string> { "All", "English", "Hindi", "Hinglish", "Japanese" }, 0); body.Add(language);
             var wordActions = Row(body);
             wordActions.Add(new Button(AddPronunciation) { text = "Add pronunciation" });
             wordActions.Add(new Button(PreviewPronunciation) { text = "Hear preview" });

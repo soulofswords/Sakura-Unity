@@ -258,7 +258,7 @@ namespace Sakura.Unity
                 }
                 var voices = new DropdownField("Voice",new List<string> { (string)Value("selected_voice") ?? "Loading voices…" },0); card.Add(voices);
                 voices.name = "voice-preset";
-                var language = new DropdownField("Voice & reply language", new List<string> { "English", "Hindi", "Hinglish" }, 0); language.name = "voice-language"; language.SetEnabled(false); card.Add(language);
+                var language = new DropdownField("Voice & reply language", new List<string> { "English", "Hindi", "Hinglish", "Japanese" }, 0); language.name = "voice-language"; language.SetEnabled(false); card.Add(language);
                 Text("Language follows the selected voice. Hindi and Hinglish also use Hindi speech recognition. Save settings to apply your voice and language together.", "description", card);
                 var library = new Foldout { text = "Voice library", value = false }; card.Add(library);
                 var libraryContents = new VisualElement(); library.Add(libraryContents);
@@ -272,7 +272,7 @@ namespace Sakura.Unity
                     if (ids.Count == 0) return;
                     voiceLanguages.Clear();
                     foreach (var row in options) voiceLanguages[(string)row["id"]] = (string)row["language"] ?? "English";
-                    language.choices = new[] { "English", "Hindi", "Hinglish" }.Concat(voiceLanguages.Values).Distinct().ToList();
+                    language.choices = new[] { "English", "Hindi", "Hinglish", "Japanese" }.Concat(voiceLanguages.Values).Distinct().ToList();
                     string currentId = (string)Value("selected_voice");
                     language.SetValueWithoutNotify(currentId != null && voiceLanguages.TryGetValue(currentId, out string currentLanguage) ? currentLanguage : "English");
                     language.SetEnabled(true);
@@ -731,7 +731,7 @@ namespace Sakura.Unity
                 string previewLanguage = voiceLanguages.TryGetValue(previewVoiceId, out string knownLanguage) ? knownLanguage : "English";
                 var payload = new JObject
                 {
-                    ["text"] = previewLanguage == "Hindi" ? "नमस्ते! मेरी आवाज़ ऐसी है। क्या आपको पसंद आई?" : previewLanguage == "Hinglish" ? "Hello! Meri voice aisi hai. Aapko kaisi lagi?" : "Hello! This is how I sound. Do you like this voice?",
+                    ["text"] = previewLanguage == "Hindi" ? "नमस्ते! मेरी आवाज़ ऐसी है। क्या आपको पसंद आई?" : previewLanguage == "Hinglish" ? "Hello! Meri voice aisi hai. Aapko kaisi lagi?" : previewLanguage == "Japanese" ? "こんにちは！これが私の声です。気に入りましたか？" : "Hello! This is how I sound. Do you like this voice?",
                     ["voice"] = (string)Value("selected_voice") ?? "kokoro_af_heart",
                     ["pitch"] = (string)Value("tts_pitch") ?? "+0Hz",
                     ["rate"] = (string)Value("tts_rate") ?? "+0%",
@@ -750,7 +750,12 @@ namespace Sakura.Unity
                         var reply = JObject.Parse(json);
                         string audio = (string)reply["audio"];
                         if (!SakuraBackend.ValidAudioPath(audio)) { status.text = "The preview returned an invalid audio path."; return; }
-                        if (mode == "VTuber") voice.PlayReadout(audio); else voice.PlayCohost(audio);
+                        if (mode == "VTuber") voice.PlayReadout(audio);
+                        else
+                        {
+                            voice.SetSpeechCaption((string)payload["text"]);
+                            voice.PlayCohost(audio);
+                        }
                         status.text = (string)reply["voice_notice"] ?? "Playing voice preview.";
                     }
                     catch (JsonException) { status.text = "The preview returned an invalid response."; }

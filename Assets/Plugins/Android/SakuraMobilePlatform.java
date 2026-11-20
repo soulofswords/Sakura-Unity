@@ -61,6 +61,12 @@ public final class SakuraMobilePlatform {
         return new String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), "UTF-8");
     }
 
+    private static Locale locale(String language) {
+        if ("Hindi".equals(language)) return new Locale("hi", "IN");
+        if ("Japanese".equals(language)) return Locale.JAPAN;
+        return Locale.ENGLISH;
+    }
+
     public static void speak(Activity activity, String text, String language, String target) {
         receiver = target;
         activity.runOnUiThread(() -> {
@@ -71,7 +77,7 @@ public final class SakuraMobilePlatform {
                 });
                 return;
             }
-            speech.setLanguage("Hindi".equals(language) ? new Locale("hi", "IN") : Locale.ENGLISH);
+            speech.setLanguage(locale(language));
             speech.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                 @Override public void onStart(String id) { send("OnSpeechState", "speaking"); }
                 @Override public void onDone(String id) { send("OnSpeechState", "done"); }
@@ -107,7 +113,7 @@ public final class SakuraMobilePlatform {
             });
             Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "Hindi".equals(language) ? "hi-IN" : "en-IN");
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "Hindi".equals(language) ? "hi-IN" : "Japanese".equals(language) ? "ja-JP" : "en-IN");
             recognizer.startListening(intent);
         });
     }

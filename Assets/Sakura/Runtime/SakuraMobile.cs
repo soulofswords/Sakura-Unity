@@ -105,7 +105,7 @@ namespace Sakura.Unity
             settings.Add(new Label("Settings & characters · Unity mobile preview"));
             settings.Add(new Button(() => { settings.RemoveFromHierarchy(); settings = null; }) { text = "Back to conversation" });
             var name = new TextField("Companion name") { value = Name }; settings.Add(name);
-            var language = new DropdownField("Conversation language",new List<string> { "English","Hindi" },Language); settings.Add(language);
+            var language = new DropdownField("Conversation language",new List<string> { "English","Hindi","Japanese" },Language); settings.Add(language);
             var provider = new DropdownField("AI provider",new List<string> { "Gemini","OpenAI","Groq" },Provider); settings.Add(provider);
             var model = new TextField("Model") { value = (string)preferences["model"] ?? "" }; settings.Add(model);
             var key = new TextField("API key") { isPasswordField = true, value = (string)preferences["key"] ?? "" }; settings.Add(key);

@@ -89,6 +89,7 @@ namespace Sakura.Unity
         }
         SakuraAvatarExpressions Expressions() { NeedModel(); return viewport.Expressions ?? throw new InvalidOperationException("This model has no native expressions."); }
         CubismModel Cubism() { NeedModel(); return viewport.AvatarRoot.GetComponent<CubismModel>() ?? throw new InvalidOperationException("This command requires a Live2D model."); }
+        SakuraLive2DMotions Live2DMotions() => viewport?.AvatarRoot?.GetComponent<SakuraLive2DMotions>();
         JObject State()
         {
             bool loaded = viewport != null && viewport.HasAvatar;
@@ -127,7 +128,11 @@ namespace Sakura.Unity
                     Emit("ModelConfigChangedEvent", new JObject { ["modelPosition"] = moved });
                     return Ok(new JObject { ["modelPosition"] = moved });
                 case "get_status":
-                    NeedModel(); return Ok(new JObject { ["model_name"] = Path.GetFileName(viewport.LoadedModelPath), ["motion_groups"] = new JArray(), ["expressions"] = new JArray(Expressions().Entries.Where(entry => !entry.Id.StartsWith("parameter:", StringComparison.Ordinal)).Select(entry => entry.Name).Distinct()), ["idle"] = new JObject { ["idle"] = "", ["lost"] = "" } });
+                    NeedModel();
+                    var motionController = Live2DMotions();
+                    var motionGroups = motionController == null ? new JArray() : new JArray(
+                        motionController.Motions.Select(motion => motion.Name).Where(name => !string.IsNullOrWhiteSpace(name)).Distinct());
+                    return Ok(new JObject { ["model_name"] = Path.GetFileName(viewport.LoadedModelPath), ["motion_groups"] = motionGroups, ["expressions"] = new JArray(Expressions().Entries.Where(entry => !entry.Id.StartsWith("parameter:", StringComparison.Ordinal)).Select(entry => entry.Name).Distinct()), ["idle"] = new JObject { ["idle"] = "", ["lost"] = "" } });
                 case "vts_expressions": return Ok(new JObject { ["modelLoaded"] = true, ["expressions"] = new JArray(Expressions().Entries.Where(entry => !entry.Id.StartsWith("parameter:", StringComparison.Ordinal)).GroupBy(entry => entry.Name).Select(group => new JObject { ["name"] = group.Key, ["active"] = group.Any(entry => entry.Active), ["isCustom"] = true })) });
                 case "set_expression": case "vts_expression":
                     string name = args.Value<string>("name") ?? args.Value<string>("expressionFile"); bool active = args.Value<bool?>("active") != false;
@@ -137,11 +142,20 @@ namespace Sakura.Unity
                 case "vts_hotkeys":
                     var hotkeys = new JArray(Expressions().Entries.Where(entry => !entry.Id.StartsWith("parameter:", StringComparison.Ordinal)).GroupBy(entry => entry.Name).Select(group => new JObject { ["name"] = group.Key, ["type"] = "ToggleExpression", ["hotkeyID"] = "expression:" + group.Key, ["action"] = "ToggleExpression", ["file"] = group.Key }));
                     foreach (var action in Expressions().Actions) hotkeys.Add(new JObject { ["name"] = action.Name, ["type"] = "SakuraAction", ["hotkeyID"] = "action:" + action.Id, ["action"] = action.Id });
+                    var live2dMotions = Live2DMotions();
+                    if (live2dMotions != null)
+                        foreach (var motion in live2dMotions.Motions)
+                            hotkeys.Add(new JObject { ["name"] = motion.Name, ["type"] = "TriggerAnimation", ["hotkeyID"] = "motion:" + motion.File, ["action"] = "TriggerAnimation", ["file"] = motion.File });
                     return Ok(new JObject { ["availableHotkeys"] = hotkeys, ["numberOfHotkeys"] = hotkeys.Count });
                 case "vts_hotkey":
                     string hotkey = args.Value<string>("hotkeyID") ?? "";
                     if (hotkey.StartsWith("expression:", StringComparison.Ordinal)) foreach (var entry in MatchExpression(hotkey.Substring(11))) Expressions().SetActive(entry.Id, true);
                     else if (hotkey.StartsWith("action:", StringComparison.Ordinal)) Expressions().RunAction(hotkey.Substring(7));
+                    else if (hotkey.StartsWith("motion:", StringComparison.Ordinal))
+                    {
+                        var motionPlayback = Live2DMotions() ?? throw new InvalidOperationException("This model has no authored Live2D motions.");
+                        motionPlayback.Play(hotkey.Substring(7), false);
+                    }
                     else throw new NotSupportedException("Unsupported native hotkeyID. Use an ID from HotkeysInCurrentModelResponse.");
                     Emit("HotkeyTriggeredEvent", new JObject { ["hotkeyID"] = hotkey, ["triggered"] = true });
                     return Ok(new JObject { ["hotkeyID"] = hotkey, ["triggered"] = true });
