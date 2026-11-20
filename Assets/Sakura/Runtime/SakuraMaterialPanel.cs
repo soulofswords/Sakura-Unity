@@ -139,7 +139,7 @@ namespace Sakura.Unity
         {
             if (viewport.LoadedFormat == "Live2D") { Text("Bone controls are available for PMX and VRM models. Live2D uses authored parameters."); Button("Parameters", () => { body.Clear(); Parameters(); }); return; }
             if (tools.Bones.Count == 0) { Text("No model bones were found."); return; }
-            Text("Frozen bones keep their local rest pose. Other bones still move.");
+            Text("Fix a bone in its local rest pose. Other bones can still move.");
             var search = new TextField("Search bones"); body.Add(search); var area = new VisualElement(); body.Add(area);
             void Populate()
             {
@@ -148,13 +148,13 @@ namespace Sakura.Unity
                 if (indices.Count == 0) { area.Add(new Label("No matching bones.")); return; }
                 int choice = Mathf.Max(0, indices.IndexOf(selected)); selected = indices[choice];
                 var picker = new DropdownField("Bone", indices.Select(index => index + " · " + tools.Bones[index].Name).ToList(), choice); area.Add(picker);
-                var freeze = new Toggle("Freeze this bone") { value = tools.IsFrozen(selected) }; area.Add(freeze);
-                picker.RegisterValueChangedCallback(_ => { selected = indices[picker.index]; freeze.SetValueWithoutNotify(tools.IsFrozen(selected)); });
-                freeze.RegisterValueChangedCallback(change => Run(() => { tools.Freeze(selected, change.newValue); status.text = Enumerable.Range(0, tools.Bones.Count).Count(tools.IsFrozen) + " frozen bones saved."; }));
+                var fix = new Toggle("Fix this bone") { value = tools.IsFrozen(selected) }; area.Add(fix);
+                picker.RegisterValueChangedCallback(_ => { selected = indices[picker.index]; fix.SetValueWithoutNotify(tools.IsFrozen(selected)); });
+                fix.RegisterValueChangedCallback(change => Run(() => { tools.Freeze(selected, change.newValue); status.text = change.newValue ? "Bone fixed in its rest pose." : "Bone released."; }));
             }
             search.RegisterValueChangedCallback(_ => Populate()); Populate();
             Button("Pick bone on model", () => { status.text = "Click the model to select the strongest bone at that point."; viewport.BeginPartPick(true, index => Run(() => { if (index < 0 || index >= tools.Bones.Count) return; selected = index; search.SetValueWithoutNotify(""); Populate(); })); });
-            Button("Restore all bones", () => { tools.RestoreBones(); Populate(); status.text = "All bones unfrozen."; });
+            Button("Release all fixed bones", () => { tools.RestoreBones(); Populate(); status.text = "All fixed bones released."; });
             SakuraRigMonitor.BuildPanel(viewport.AvatarRoot, body);
         }
         void Parameters()

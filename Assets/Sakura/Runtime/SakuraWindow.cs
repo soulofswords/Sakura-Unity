@@ -9,6 +9,17 @@ namespace Sakura.Unity
     {
         private bool startupChooser;
         public event Action<bool> VisibilityShortcut;
+        public bool IsMinimized
+        {
+            get
+            {
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+                return handle != IntPtr.Zero && IsIconic(handle);
+#else
+                return false;
+#endif
+            }
+        }
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
         [DllImport("advapi32.dll", CharSet = CharSet.Unicode, EntryPoint = "RegGetValueW")]
         private static extern int ReadRegistryValue(IntPtr key, string path, string name, uint flags, IntPtr type, out uint value, ref uint bytes);
@@ -51,6 +62,7 @@ namespace Sakura.Unity
         [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window,IntPtr after,int x,int y,int width,int height,uint flags);
         [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr window,int command);
         [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr window);
+        [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
         [DllImport("user32.dll")] private static extern bool ReleaseCapture();
         [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr window,uint message,IntPtr wParam,IntPtr lParam);
         [DllImport("user32.dll")] private static extern bool GetWindowPlacement(IntPtr window, ref Placement placement);

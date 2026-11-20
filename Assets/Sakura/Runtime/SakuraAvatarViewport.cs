@@ -21,6 +21,7 @@ namespace Sakura.Unity
         public string LoadedFormat { get; private set; }
         public string LastImportError { get; private set; }
         public string ImportDetails { get; private set; }
+        public string ImportReport { get; private set; }
         public string LoadedModelPath { get; private set; }
         public SakuraPmxModel Pmx => avatar == null ? null : avatar.GetComponent<SakuraPmxModel>();
         public SakuraIdleMotion Idle => avatar == null ? null : avatar.GetComponent<SakuraIdleMotion>();
@@ -280,6 +281,7 @@ namespace Sakura.Unity
             var importToken = importLifetime.Token;
             Loading = true;
             LastImportError = null;
+            ImportReport = null;
             try
             {
                 importToken.ThrowIfCancellationRequested();
@@ -344,13 +346,33 @@ namespace Sakura.Unity
                 if (previous != null) Destroy(previous);
                 await Task.Yield();
                 FrameAvatar();
-                ModelChanged?.Invoke();
                 if (format != "PMX") ImportDetails = format + " loaded in the Unity renderer.";
+                Optional("import report", () => ImportReport = DescribeImport());
+                ModelChanged?.Invoke();
                 StatusChanged?.Invoke(ImportDetails);
             }
             catch (OperationCanceledException) { }
             catch (Exception error) { Debug.LogError("[Sakura] Could not load " + relative + ": " + error); LastImportError = error.Message; StatusChanged?.Invoke("Could not load model. " + error.Message); }
             finally { Loading = false; }
+        }
+
+        private string DescribeImport()
+        {
+            if (LoadedFormat == "Live2D") return ImportDetails + "\nModel textures loaded. Live2D uses parameters in place of humanoid bones.";
+            var map = SakuraVmc.MapBones(avatar);
+            var core = new[] { "Hips", "Spine", "Head", "LeftUpperArm", "RightUpperArm", "LeftLowerArm", "RightLowerArm",
+                "LeftHand", "RightHand", "LeftUpperLeg", "RightUpperLeg", "LeftLowerLeg", "RightLowerLeg", "LeftFoot", "RightFoot" };
+            var missing = core.Where(bone => !map.ContainsKey(bone)).ToArray();
+            string rig = missing.Length == 0 ? "Core humanoid bones mapped." : "Unmapped for humanoid tracking: " + string.Join(", ", missing) + ".";
+            if (Pmx != null)
+            {
+                int bodies = Pmx.Definition.physics?.rigidbodies?.Count ?? 0;
+                string state = avatar.GetComponent<SakuraPmxPhysics>() != null ? "Physics component present." : "Physics component unavailable.";
+                return ImportDetails + "\n" + rig + "\n" + bodies + " authored rigid bodies. " + state;
+            }
+            var vrm = avatar.GetComponent<Vrm10Instance>();
+            int springs = vrm?.SpringBone?.Springs?.Count ?? 0;
+            return ImportDetails + "\n" + rig + "\n" + springs + " VRM spring chains are configured in the loaded model.";
         }
 
         private void FrameAvatar()
@@ -554,7 +576,7 @@ namespace Sakura.Unity
 
         public string CaptureVisionFrame()
         {
-            if (avatar == null || target == null || Loading) return null;
+            if (avatar == null || target == null || Loading || avatarCamera == null || !avatarCamera.isActiveAndEnabled) return null;
             var size = SakuraOutput.Dimensions(target.width, target.height, 768);
             var temporary = RenderTexture.GetTemporary(size.x, size.y, 0, RenderTextureFormat.ARGB32);
             var previous = RenderTexture.active;

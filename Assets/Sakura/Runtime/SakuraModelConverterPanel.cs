@@ -15,18 +15,21 @@ namespace Sakura.Unity
         readonly SakuraBackend backend;
         readonly VisualElement host;
         readonly Action refreshCatalog;
+        readonly Action<string> inspectModel;
         readonly CharacterEntry[] candidates;
         readonly DropdownField source;
         readonly TextField converterPath, outputName;
         readonly ProgressBar progress;
         readonly Label status;
+        readonly Button inspect;
         Process process;
-        string converterError;
+        string converterError, resultPath;
         bool alive = true;
 
-        public SakuraModelConverterPanel(SakuraBackend backend, CharacterEntry[] catalog, string loadedPath, VisualElement host, Action refreshCatalog)
+        public SakuraModelConverterPanel(SakuraBackend backend, CharacterEntry[] catalog, string loadedPath, VisualElement host, Action refreshCatalog, Action<string> inspectModel)
         {
             this.backend = backend; this.host = host; this.refreshCatalog = refreshCatalog;
+            this.inspectModel = inspectModel;
             candidates = (catalog ?? Array.Empty<CharacterEntry>())
                 .Where(x => x != null && (x.format == "PMX" || x.format == "VRM"))
                 .OrderBy(x => x.format, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.name, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -53,6 +56,8 @@ namespace Sakura.Unity
             var actions = new VisualElement(); actions.AddToClassList("row"); card.Add(actions);
             var start = new Button(Start) { text = "Convert" }; actions.Add(start);
             var cancel = new Button(Cancel) { text = "Cancel" }; actions.Add(cancel);
+            inspect = new Button(InspectResult) { text = "Load converted model and view report" };
+            inspect.style.display = DisplayStyle.None; card.Add(inspect);
             cancel.SetEnabled(false); start.SetEnabled(candidates.Length > 0);
             host.RegisterCallback<DetachFromPanelEvent>(_ => { alive = false; Cancel(); });
             cancel.RegisterCallback<ClickEvent>(_ => { if (process == null) { start.SetEnabled(candidates.Length > 0); cancel.SetEnabled(false); } });
@@ -101,6 +106,7 @@ namespace Sakura.Unity
                 process.OutputDataReceived += OnOutput;
                 process.ErrorDataReceived += OnError;
                 converterError = null;
+                resultPath = null; inspect.style.display = DisplayStyle.None;
                 progress.value = 0; status.text = "Starting converter…";
                 process.Start(); process.BeginOutputReadLine(); process.BeginErrorReadLine();
                 await Task.Run(() => process.WaitForExit());
@@ -112,7 +118,13 @@ namespace Sakura.Unity
                     if (!alive) return;
                     var buttons = host.userData as Tuple<Button, Button>;
                     buttons?.Item1.SetEnabled(candidates.Length > 0); buttons?.Item2.SetEnabled(false);
-                    if (exitCode == 0) { progress.value = 100; status.text = "Conversion complete. Review the mapping report and inspect models/converted/ before using the model."; refreshCatalog?.Invoke(); }
+                    if (exitCode == 0)
+                    {
+                        progress.value = 100;
+                        status.text = "Conversion complete. Bone mapping and textures are best-effort. VRM springs and PMX rigid-body physics require inspection in the converted model.";
+                        if (!string.IsNullOrEmpty(resultPath)) inspect.style.display = DisplayStyle.Flex;
+                        refreshCatalog?.Invoke();
+                    }
                     else status.text = exitCode == 130 ? "Conversion cancelled; source files were preserved."
                         : converterError ?? "Conversion did not complete. Check the converter installation and revision; source files were preserved.";
                 });
@@ -127,6 +139,13 @@ namespace Sakura.Unity
         void OnOutput(object sender, DataReceivedEventArgs args)
         {
             if (string.IsNullOrEmpty(args.Data) || !alive) return;
+            const string resultPrefix = "SAKURA_RESULT ";
+            if (args.Data.StartsWith(resultPrefix, StringComparison.Ordinal))
+            {
+                try { resultPath = JObject.Parse(args.Data.Substring(resultPrefix.Length)).Value<string>("output"); }
+                catch (Newtonsoft.Json.JsonException) { }
+                return;
+            }
             const string prefix = "SAKURA_PROGRESS ";
             if (!args.Data.StartsWith(prefix, StringComparison.Ordinal)) return;
             try
@@ -136,6 +155,19 @@ namespace Sakura.Unity
                 host.schedule.Execute(() => { if (alive) { progress.value = percent; status.text = message; } });
             }
             catch (Exception) { }
+        }
+        void InspectResult()
+        {
+            try
+            {
+                string root = Path.GetFullPath(Path.Combine(backend.SourceFolder, "models"));
+                string path = Path.GetFullPath(resultPath);
+                string converted = Path.Combine(root, "converted") + Path.DirectorySeparatorChar;
+                if (!path.StartsWith(converted, StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
+                    throw new FileNotFoundException("The converted model could not be found.");
+                inspectModel?.Invoke(Path.GetRelativePath(root, path).Replace('\\', '/'));
+            }
+            catch (Exception error) { status.text = error.Message; }
         }
         void OnError(object sender, DataReceivedEventArgs args)
         {

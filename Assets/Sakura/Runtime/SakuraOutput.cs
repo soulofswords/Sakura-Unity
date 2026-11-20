@@ -18,11 +18,14 @@ namespace Sakura.Unity
         public string Status { get; private set; } = "Outputs are off.";
         public Quality Preset { get; private set; } = Quality.Balanced;
         public int FrameRate { get; private set; } = 30;
+        public bool LowPower { get; private set; }
+        public int CompactFrameRate { get; private set; } = 30;
         public bool Recording => recorder != null;
         public bool SavingRecording { get; private set; }
         public string EncoderPath { get; set; }
         public long CapturedFrames { get; private set; }
         public long SkippedFrames { get; private set; }
+        public string RecordingTestResult { get; private set; }
         public string MediaFolder => Path.Combine(Application.persistentDataPath, "Captures");
         public sealed class Channel
         {
@@ -30,8 +33,10 @@ namespace Sakura.Unity
             public bool Enabled { get; internal set; }
             public bool Busy { get; internal set; }
             public long Frames { get; internal set; }
+            public double LastAcceptedAt { get; internal set; } = -1;
             internal string Token;
             internal int Generation;
+            internal bool Uploading;
             internal Channel(string id, string header) { Id = id; Header = header; }
         }
         public readonly Channel[] Channels = { new Channel("spout", "x-spout-session"), new Channel("ndi", "x-ndi-session"), new Channel("virtual-camera", "x-camera-session") };
@@ -41,12 +46,21 @@ namespace Sakura.Unity
         private RenderTexture capture;
         private Material backgroundComposite;
         private bool reading, screenshot, dead;
-        private float nextFrame;
+        private bool compact, focused = true, minimized, externalOutput;
+        private Camera suspendedCamera;
+        private double nextFrame;
         private Recorder recorder;
+        private SakuraMotionRecorder motionRecorder;
+        private double recordingTestEnds;
+        private long recordingTestFrames, recordingTestSkips;
         private readonly ConcurrentQueue<Action> actions = new ConcurrentQueue<Action>();
         public void Initialize(SakuraBackend backend, SakuraAvatarViewport viewport)
         {
             Backend = backend; Viewport = viewport; EncoderPath = FindEncoder();
+            motionRecorder = GetComponent<SakuraMotionRecorder>();
+            LowPower = PlayerPrefs.GetInt("sakura.output.low-power", 0) != 0;
+            CompactFrameRate = SavedFrameRate("sakura.output.compact-fps");
+            FrameRate = SavedFrameRate("sakura.output.capture-fps");
             SetQuality((Quality)Mathf.Clamp(PlayerPrefs.GetInt("sakura.output.quality", 1), 0, 2));
         }
         public static Vector2Int Dimensions(int width, int height, int maxSide)
@@ -60,7 +74,8 @@ namespace Sakura.Unity
             if (!Enum.IsDefined(typeof(Quality), quality)) throw new ArgumentException("Invalid quality preset.");
             if (Recording || SavingRecording) { Report("Stop recording before changing quality."); return; }
             Preset = quality; PlayerPrefs.SetInt("sakura.output.quality", (int)quality);
-            QualitySettings.vSyncCount = 0; Application.targetFrameRate = quality == Quality.Low ? 30 : 60;
+            QualitySettings.vSyncCount = 0;
+            ApplyDesktopBudget();
             Viewport?.SetRenderQuality(quality);
             QualitySettings.shadows = quality == Quality.Low ? ShadowQuality.Disable : ShadowQuality.All;
             QualitySettings.shadowResolution = quality == Quality.High ? ShadowResolution.High : ShadowResolution.Low;
@@ -72,8 +87,71 @@ namespace Sakura.Unity
             if (fps != 15 && fps != 30 && fps != 60) throw new ArgumentException("Choose 15, 30 or 60 FPS.");
             if (Recording || SavingRecording) { Report("Stop recording before changing the capture rate."); return; }
             foreach (var channel in Channels) if (channel.Enabled || channel.Busy) { Report("Stop streaming before changing the capture rate."); return; }
-            FrameRate = fps; Changed?.Invoke();
+            FrameRate = fps; nextFrame = 0;
+            PlayerPrefs.SetInt("sakura.output.capture-fps", fps);
+            Changed?.Invoke();
         }
+        private static int SavedFrameRate(string key)
+        {
+            int value = PlayerPrefs.GetInt(key, 30);
+            return value == 15 || value == 60 ? value : 30;
+        }
+        public void SetLowPower(bool enabled)
+        {
+            LowPower = enabled;
+            PlayerPrefs.SetInt("sakura.output.low-power", enabled ? 1 : 0);
+            Changed?.Invoke();
+        }
+        public void SetCompactFrameRate(int fps)
+        {
+            if (fps != 15 && fps != 30 && fps != 60) throw new ArgumentException("Choose 15, 30 or 60 FPS.");
+            CompactFrameRate = fps;
+            PlayerPrefs.SetInt("sakura.output.compact-fps", fps);
+            Changed?.Invoke();
+        }
+        public void SetDesktopState(bool compact, bool focused, bool minimized, bool externalOutput)
+        {
+            this.compact = compact;
+            this.focused = focused;
+            this.minimized = minimized;
+            this.externalOutput = externalOutput;
+        }
+        public static (int frameRate, bool suspendAvatar) DesktopBudget(
+            int normalRate, int compactRate, bool lowPower, bool compact, bool focused, bool minimized, int captureRate)
+        {
+            if (captureRate > 0) return (Math.Max(normalRate, captureRate), false);
+            if (!lowPower) return (normalRate, false);
+            if (minimized) return (Math.Min(normalRate, 10), true);
+            int rate = compact ? Math.Min(normalRate, compactRate) : normalRate;
+            return (focused ? rate : Math.Min(rate, 30), false);
+        }
+        private bool ApplyDesktopBudget()
+        {
+            if (Application.isMobilePlatform) return false;
+            int normalRate = Preset == Quality.Low ? 30 : 60;
+            bool capturing = Recording;
+            foreach (var channel in Channels) capturing |= channel.Enabled || channel.Busy;
+            int captureRate = capturing ? FrameRate : screenshot || externalOutput ? normalRate : 0;
+            if (motionRecorder != null && motionRecorder.Recording) captureRate = Math.Max(30, captureRate);
+            var budget = DesktopBudget(normalRate, CompactFrameRate, LowPower, compact, focused, minimized, captureRate);
+            if (Application.targetFrameRate != budget.frameRate) Application.targetFrameRate = budget.frameRate;
+            if (!budget.suspendAvatar) return RestoreAvatarCamera();
+            var camera = Viewport?.RenderCamera;
+            if (camera != null && camera.enabled)
+            {
+                camera.enabled = false;
+                suspendedCamera = camera;
+            }
+            return false;
+        }
+        private bool RestoreAvatarCamera()
+        {
+            if (suspendedCamera == null) return false;
+            suspendedCamera.enabled = true;
+            suspendedCamera = null;
+            return true;
+        }
+        private void OnDisable() => RestoreAvatarCamera();
         public void SetNdiResolution(bool custom, int width, int height)
         {
             if (custom && (width < 256 || width > 2560 || height < 256 || height > 2560 || width % 16 != 0 || height % 8 != 0)) throw new ArgumentException("NDI dimensions must be 256-2560, width divisible by 16 and height by 8.");
@@ -87,11 +165,12 @@ namespace Sakura.Unity
             if (enabled && (Viewport == null || !Viewport.HasAvatar)) { Report("Load a character before starting output."); return; }
             if (enabled && id == "virtual-camera" && recorder != null && (recorder.Size.x > 1280 || recorder.Size.y > 1280)) { Report("Stop the high-resolution recording before enabling the virtual camera."); return; }
             if (enabled && !SystemInfo.supportsAsyncGPUReadback) { Report("This GPU does not support asynchronous capture."); return; }
-            channel.Busy = true; int generation = ++channel.Generation;
+            channel.Busy = true; channel.Uploading = false; int generation = ++channel.Generation;
             Backend.Api("/api/" + id + "/configure", new JObject { ["enabled"] = enabled, ["name"] = sender, ["fps"] = FrameRate }.ToString(), (json, error) =>
             {
                 if (dead || generation != channel.Generation) return;
                 channel.Busy = false; channel.Enabled = false; channel.Token = null;
+                channel.Frames = 0; channel.LastAcceptedAt = -1;
                 if (error != null) { Report(error); return; }
                 try
                 {
@@ -112,12 +191,17 @@ namespace Sakura.Unity
         private void Update()
         {
             while (actions.TryDequeue(out var action)) action();
-            if (recorder != null && recorder.Finished) StopRecording();
+            if (recorder != null && (recorder.Finished || (recordingTestEnds > 0 && Time.realtimeSinceStartupAsDouble >= recordingTestEnds))) StopRecording();
+            // A resumed camera needs one render before its texture can be captured.
+            if (ApplyDesktopBudget()) return;
             if (Viewport == null || Viewport.OutputTexture == null || !Viewport.HasAvatar) return;
             bool stream = false; foreach (var channel in Channels) if (channel.Enabled && !channel.Busy) stream = true;
-            if (!screenshot && !Recording && !stream) return;
-            if (Time.unscaledTime < nextFrame) return;
-            nextFrame = Time.unscaledTime + 1f / FrameRate;
+            if (!screenshot && !Recording && !stream) { nextFrame = 0; return; }
+            double now = Time.unscaledTimeAsDouble;
+            if (now < nextFrame) return;
+            double interval = 1.0 / FrameRate;
+            // Keep the capture cadence across small render timing variations.
+            nextFrame = nextFrame + interval > now ? nextFrame + interval : now + interval;
             if (reading) { SkippedFrames++; return; }
             var source = Viewport.OutputTexture;
             int side = Preset == Quality.Low ? 640 : Preset == Quality.High ? 1920 : 1280;
@@ -170,14 +254,15 @@ namespace Sakura.Unity
                 }
                 foreach (var channel in Channels)
                 {
-                    if (!channel.Enabled || channel.Busy) continue;
-                    channel.Busy = true; int generation = channel.Generation;
+                    if (!channel.Enabled || channel.Busy || channel.Uploading) continue;
+                    channel.Uploading = true; int generation = channel.Generation;
                     Backend.UploadOutput("/api/" + channel.Id + "/frame?width=" + size.x + "&height=" + size.y, bytes, "application/octet-stream", channel.Header, channel.Token, (json, error) =>
                     {
                         if (dead || generation != channel.Generation) return;
-                        channel.Busy = false;
+                        channel.Uploading = false;
                         if (error != null) { channel.Enabled = false; channel.Token = null; Report(channel.Id + ": " + error); return; }
-                        channel.Frames++; Changed?.Invoke();
+                        channel.Frames++;
+                        channel.LastAcceptedAt = Time.realtimeSinceStartupAsDouble;
                     });
                 }
             });
@@ -238,10 +323,36 @@ namespace Sakura.Unity
             }
             catch (Exception error) { Report("Recording could not start: " + error.Message); }
         }
+        public void StartRecordingTest()
+        {
+            if (Recording || SavingRecording) return;
+            RecordingTestResult = null;
+            StartRecording();
+            if (!Recording) { RecordingTestResult = Status; Changed?.Invoke(); return; }
+            recordingTestEnds = Time.realtimeSinceStartupAsDouble + 5;
+            recordingTestFrames = CapturedFrames;
+            recordingTestSkips = SkippedFrames;
+            RecordingTestResult = "Recording the local test…";
+            Report("Recording a five-second local WebM test…");
+        }
         public void StopRecording()
         {
-            var active = recorder; if (active == null) return; recorder = null; SavingRecording = true; Report("Finishing WebM…");
-            active.Stop((path, error) => actions.Enqueue(() => { SavingRecording = false; Report(error == null ? "Recording saved: " + path : "Recording failed: " + error); }));
+            var active = recorder; if (active == null) return;
+            bool test = recordingTestEnds > 0;
+            double seconds = Math.Max(.001, Time.realtimeSinceStartupAsDouble - (recordingTestEnds - 5));
+            long frames = CapturedFrames - recordingTestFrames;
+            long skips = SkippedFrames - recordingTestSkips;
+            if (test) RecordingTestResult = "Finishing the local test…";
+            recorder = null; SavingRecording = true; Report("Finishing WebM…");
+            recordingTestEnds = 0;
+            active.Stop((path, error) => actions.Enqueue(() =>
+            {
+                SavingRecording = false;
+                if (test)
+                    RecordingTestResult = error != null ? "Test failed. " + error : frames == 0 ? "No rendered frames captured."
+                        : $"Test saved in Captures · {frames / seconds:0.0} FPS captured · {skips} GPU skips";
+                Report(error == null ? "Recording saved: " + path : "Recording failed: " + error);
+            }));
         }
         private void StopFailedOutputs(string error)
         {

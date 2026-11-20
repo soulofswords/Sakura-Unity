@@ -41,6 +41,16 @@ namespace Sakura.Unity
         public bool Listening { get; private set; }
         public bool Recording => microphone != null;
         public bool Speaking => speaker != null && speaker.isPlaying;
+        private string[] captionPages = Array.Empty<string>();
+        public string SpokenCaption
+        {
+            get
+            {
+                if (!Speaking || captionPages.Length == 0 || speaker.clip == null) return null;
+                int index = Mathf.Min(captionPages.Length - 1, (int)(speaker.time / speaker.clip.length * captionPages.Length));
+                return captionPages[index];
+            }
+        }
         public AudioSource SpeechSource => speaker;
         public string Status { get; private set; } = "Microphone OFF";
         public float InputLevel { get; private set; }
@@ -394,6 +404,7 @@ namespace Sakura.Unity
         public void PlayCohost(string relativeAudio) => PlayReply(relativeAudio);
 
         private void ReadSpeechText(Newtonsoft.Json.Linq.JObject reply) { pendingSpeechText = (string)reply["speech_reply"] ?? (string)reply["reply"]; }
+        internal void SetSpeechCaption(string text) => pendingSpeechText = text;
         private void SleepChanged(bool sleeping) { if (sleeping) { StopSpeaking(); wakeDeadline = 0; SetStatus("Sleeping · say wake up Sakura or your wake phrase"); } }
 
         private void PlayAudio(string relativeAudio, string text = null)
@@ -415,6 +426,7 @@ namespace Sakura.Unity
                 if (speaker == null) { Debug.LogWarning("[Sakura] speech audio source is missing."); Destroy(clip); return; }
                 Debug.Log("[Sakura] speech playing " + clip.length.ToString("0.00") + "s " + clip.frequency + "Hz, listener volume " + AudioListener.volume + " mute " + AudioListener.pause);
                 speaker.clip = clip; Backend?.ReleasePendingReply(); speaker.Play(); echoGuard.Remember(text, Time.realtimeSinceStartup);
+                captionPages = SplitCaption(text);
                 if (BargeInEnabled && Companion) resumeAt = 0;
                 playbackRmsUnavailable = false;
                 bargeIn.Reset(); bargeInTriggered = false;
@@ -472,9 +484,28 @@ namespace Sakura.Unity
 
         private void ReleasePlayback()
         {
+            captionPages = Array.Empty<string>();
             if (speaker == null) return;
             speaker.Stop(); var clip = speaker.clip; speaker.clip = null;
             if (clip != null) Destroy(clip);
+        }
+
+        public static string[] SplitCaption(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return Array.Empty<string>();
+            const int pageSize = 140;
+            var pages = new System.Collections.Generic.List<string>();
+            string remaining = text.Trim();
+            while (remaining.Length > pageSize)
+            {
+                int split = remaining.LastIndexOf(' ', pageSize);
+                if (split < pageSize / 2) split = pageSize;
+                if (char.IsHighSurrogate(remaining[split - 1])) split--;
+                pages.Add(remaining.Substring(0, split).TrimEnd());
+                remaining = remaining.Substring(split).TrimStart();
+            }
+            if (remaining.Length > 0) pages.Add(remaining);
+            return pages.ToArray();
         }
 
         public void StopListening()

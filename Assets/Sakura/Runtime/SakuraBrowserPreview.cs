@@ -52,7 +52,7 @@ namespace Sakura.Unity
                 + "let a=e.selectionStart??e.value.length,b=e.selectionEnd??a,v=e.value;if(c==='backspace'&&a===b)a=Math.max(0,a-1);if(c==='delete'&&a===b)b=Math.min(v.length,b+1);"
                 + "const add=c==='enter'?'\\n':(t??'');const setter=Object.getOwnPropertyDescriptor(e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set;"
                 + "setter.call(e,v.slice(0,a)+add+v.slice(b));try{e.setSelectionRange(a+add.length,a+add.length);}catch(_){}e.dispatchEvent(new Event('input',{bubbles:true}));})()";
-            view.WebView.ExecuteScript(script); key.StopPropagation(); key.PreventDefault();
+            view.WebView.ExecuteScript(script); key.StopPropagation();
         }
         public static void UpdateAll()
         {

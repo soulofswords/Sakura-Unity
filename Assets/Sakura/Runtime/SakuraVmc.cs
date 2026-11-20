@@ -245,7 +245,7 @@ namespace Sakura.Unity
         static Pose Relative(Pose pose, Pose parent) { var inverse = Quaternion.Inverse(parent.Rotation); return new Pose(inverse * (pose.Position - parent.Position), inverse * pose.Rotation); }
         static string Swap(string name) => Regex.Replace(name, "Left|Right|left|right|_L\\b|_R\\b", match => MirroredNames[match.Value]);
         static string Normalize(string name) => Regex.Replace(Regex.Replace(name.ToLowerInvariant(), "^(?:mixamorig|armature|bip\\d*)[._ :\\-]*", ""), "[\\s_.:\\-]+", "");
-        static Dictionary<string, Transform> MapBones(GameObject avatar)
+        internal static Dictionary<string, Transform> MapBones(GameObject avatar)
         {
             var result = new Dictionary<string, Transform>();
             var vrm = avatar.GetComponent<Vrm10Instance>();

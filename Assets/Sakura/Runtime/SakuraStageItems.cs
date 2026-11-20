@@ -255,13 +255,51 @@ namespace Sakura.Unity
             catch { Destroy(texture); throw; }
         }
 
-        private static void AtomicWrite(string path, byte[] bytes)
+        internal static void AtomicWrite(string path, byte[] bytes)
         {
             string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try { File.WriteAllBytes(temporary, bytes); if (File.Exists(path)) File.Replace(temporary, path, null); else File.Move(temporary, path); }
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
         }
         private void Save() => AtomicWrite(Path.Combine(storage, "items.json"), Encoding.UTF8.GetBytes(JsonUtility.ToJson(profile)));
+        internal void SaveScene(string folder)
+        {
+            foreach (var item in profile.items.Where(item => item.kind == "image"))
+                File.Copy(OwnImagePath(storage, item.id), OwnImagePath(folder, item.id));
+            File.WriteAllText(Path.Combine(folder, "items.json"), JsonUtility.ToJson(profile));
+        }
+        internal async Task ApplyScene(string folder)
+        {
+            var file = new FileInfo(Path.Combine(folder, "items.json"));
+            if (!file.Exists || file.Length > 256 * 1024) throw new InvalidDataException("The preset item list is missing or too large.");
+            var candidate = JsonUtility.FromJson<Profile>(File.ReadAllText(file.FullName));
+            if (candidate?.items == null || candidate.items.Count > MaximumItems || candidate.items.Any(item => !Valid(item))
+                || candidate.items.Select(item => item.id).Distinct().Count() != candidate.items.Count)
+                throw new InvalidDataException("The scene contains invalid stage items.");
+            foreach (var item in candidate.items)
+            {
+                if (item.kind == "live2d") { ResolveLive2D(backend.SourceFolder, item.source); continue; }
+                var image = new FileInfo(OwnImagePath(folder, item.id));
+                if (!image.Exists || image.Length > 20 * 1024 * 1024) throw new InvalidDataException("A scene prop image is missing or too large.");
+                string destination = OwnImagePath(storage, item.id);
+                if (!File.Exists(destination)) File.Copy(image.FullName, destination);
+            }
+            var previous = profile;
+            profile = candidate;
+            try
+            {
+                foreach (var item in candidate.items.ToArray()) await Load(item);
+                Save();
+            }
+            catch
+            {
+                profile = previous;
+                foreach (var item in candidate.items) DisposeItem(item);
+                throw;
+            }
+            foreach (var item in previous.items) DisposeItem(item);
+            LayoutItems(); Changed?.Invoke();
+        }
         private void Notify(string message) { Status = message; if (!destroyed) Changed?.Invoke(); }
 
         private void ReadMotions(Item item)

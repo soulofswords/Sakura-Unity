@@ -211,7 +211,7 @@ namespace Sakura.Unity
 
         void Bones()
         {
-            Text("Freeze a bone at its local rest pose. Duplicate bone names retain separate indexed controls.");
+            Text("Fix a bone in its local rest pose. Bones with the same name are listed separately by index.");
             var search = new TextField("Search bones"); body.Add(search); var area = new VisualElement(); body.Add(area);
             void Populate()
             {
@@ -221,9 +221,9 @@ namespace Sakura.Unity
                 var choices = indices.Select(index => index + " · " + model.Instance.BoneTransforms[index].name).ToList();
                 int selected = Math.Max(0, indices.IndexOf(bone)); bone = indices[selected];
                 var picker = new DropdownField("Bone", choices, selected); area.Add(picker);
-                var freeze = new Toggle("Freeze this bone") { value = model.Settings.frozen.Contains(bone) }; area.Add(freeze);
-                picker.RegisterValueChangedCallback(evt => { bone = indices[picker.index]; freeze.SetValueWithoutNotify(model.Settings.frozen.Contains(bone)); });
-                freeze.RegisterValueChangedCallback(evt => Run(() => { model.Freeze(bone, evt.newValue); status.text = model.Settings.frozen.Count + " frozen bones saved."; }));
+                var fix = new Toggle("Fix this bone") { value = model.Settings.frozen.Contains(bone) }; area.Add(fix);
+                picker.RegisterValueChangedCallback(evt => { bone = indices[picker.index]; fix.SetValueWithoutNotify(model.Settings.frozen.Contains(bone)); });
+                fix.RegisterValueChangedCallback(evt => Run(() => { model.Freeze(bone, evt.newValue); status.text = evt.newValue ? "Bone fixed in its rest pose." : "Bone released."; }));
             }
             search.RegisterValueChangedCallback(_ => Populate()); Populate();
             Button("Pick bone on model",() => Run(() =>
@@ -231,7 +231,7 @@ namespace Sakura.Unity
                 status.text = "Click the model to select the strongest bone at that point.";
                 viewport.BeginPartPick(true,index => { if (!alive) return; bone = index; search.SetValueWithoutNotify(""); Populate(); status.text = "Selected " + model.Instance.BoneTransforms[index].name; });
             }),body);
-            Button("Restore all bones", () => Run(() => { model.Settings.frozen.Clear(); model.GetComponent<SakuraRigMonitor>()?.Forget(); model.Save(); Populate(); status.text = "All bones unfrozen."; }), body);
+            Button("Release all fixed bones", () => Run(() => { model.Settings.frozen.Clear(); model.GetComponent<SakuraRigMonitor>()?.Forget(); model.Save(); Populate(); status.text = "All fixed bones released."; }), body);
             SakuraRigMonitor.BuildPanel(model.gameObject, body);
             var diagnostic = new Label { style = { whiteSpace = WhiteSpace.Normal } }; body.Add(diagnostic);
             Button("Diagnose bones", () => Run(() =>

@@ -19,6 +19,7 @@ namespace Sakura.Unity
         Texture2D picture;
         VideoPlayer player;
         RenderTexture video;
+        string currentVideoPath;
         int generation;
         const string Key = "sakura.backdrop.";
         string StorageFolder => SakuraInstances.IsSecondary ? SakuraInstances.SessionProfile : Application.persistentDataPath;
@@ -72,6 +73,7 @@ namespace Sakura.Unity
         }
         void ReleaseMedia()
         {
+            currentVideoPath = null;
             if (picture != null) { Destroy(picture); picture = null; }
             if (player != null) { player.Stop(); Destroy(player); player = null; }
             if (video != null) { video.Release(); Destroy(video); video = null; }
@@ -135,10 +137,40 @@ namespace Sakura.Unity
                 yield break;
             }
             ReleaseMedia(); player = candidate;
+            currentVideoPath = path;
             video = new RenderTexture((int)player.width, (int)player.height, 0, RenderTextureFormat.ARGB32);
             video.Create(); player.targetTexture = video; image.image = video; player.Play();
             if (!SakuraInstances.IsSecondary) { PlayerPrefs.SetString(Key + "video", path); PlayerPrefs.SetString(Key + "kind", "video"); }
             Status = "Video playing silently on repeat in the stage and streaming output."; Changed?.Invoke();
+        }
+        internal string SaveScene(string folder)
+        {
+            if (picture != null) File.Copy(Path.Combine(StorageFolder, "stage-background.png"), Path.Combine(folder, "background.png"));
+            return currentVideoPath;
+        }
+        internal void ApplyScene(string folder, Color colour, bool solid, string movie)
+        {
+            string photo = Path.Combine(folder, "background.png");
+            if (!string.IsNullOrEmpty(movie) && (!Path.IsPathRooted(movie) || movie.StartsWith(@"\\") || !File.Exists(movie)))
+                throw new FileNotFoundException("The preset video has moved or is unavailable.");
+            if (File.Exists(photo))
+            {
+                if (new FileInfo(photo).Length > 64L * 1024 * 1024) throw new InvalidDataException("The preset background image is too large.");
+                byte[] bytes = File.ReadAllBytes(photo);
+                var loaded = SakuraPmxModel.Decode(bytes);
+                try
+                {
+                    if ((long)loaded.width * loaded.height > 16777216) throw new InvalidDataException("The preset background exceeds 16 megapixels.");
+                    SakuraStageItems.AtomicWrite(Path.Combine(StorageFolder, "stage-background.png"), bytes);
+                }
+                catch { Destroy(loaded); throw; }
+                Clear(); picture = loaded; image.image = picture;
+                if (!SakuraInstances.IsSecondary) PlayerPrefs.SetString(Key + "kind", "image");
+                Status = "Scene background restored.";
+            }
+            else if (!string.IsNullOrEmpty(movie)) StartCoroutine(PrepareVideo(movie, ++generation));
+            else Clear();
+            SetColour(colour); SetSolid(solid);
         }
         public void BuildPanel(SakuraBackend backend, VisualElement parent)
         {

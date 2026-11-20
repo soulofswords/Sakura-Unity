@@ -14,9 +14,25 @@ namespace Sakura.Unity
             var capture = Card("Output quality", owner);
             var quality = new DropdownField("Quality", new List<string> { "Low — older GPUs", "Balanced — GTX 10 series target", "High — RTX 3060+ target" }, (int)output.Preset); capture.Add(quality);
             quality.RegisterValueChangedCallback(_ => output.SetQuality((SakuraOutput.Quality)quality.index));
-            var rate = new DropdownField("Capture target FPS", new List<string> { "15", "30", "60" }, output.FrameRate == 15 ? 0 : output.FrameRate == 30 ? 1 : 2); capture.Add(rate);
+            var rate = new DropdownField("Streaming and recording FPS", new List<string> { "15", "30", "60" }, output.FrameRate == 15 ? 0 : output.FrameRate == 30 ? 1 : 2); capture.Add(rate);
             rate.RegisterValueChangedCallback(_ => output.SetFrameRate(int.Parse(rate.value)));
             var name = new TextField("Sender name") { value = "Sakura" }; capture.Add(name);
+            var health = Card("Output health", owner);
+            var metrics = new Label(); metrics.style.whiteSpace = WhiteSpace.Normal; health.Add(metrics);
+            var test = new Button(output.StartRecordingTest) { text = "Record 5-second local test" }; health.Add(test);
+            var testResult = new Label(); testResult.style.whiteSpace = WhiteSpace.Normal; health.Add(testResult);
+            var power = Card("Desktop power", owner);
+            var lowPower = new Button(() => output.SetLowPower(!output.LowPower)); power.Add(lowPower);
+            DropdownField compactRate = null;
+            if (!SakuraInstances.IsVtuber)
+            {
+                var choices = new List<string> { "15", "30", "60" };
+                compactRate = new DropdownField("Compact Companion FPS", choices, choices.IndexOf(output.CompactFrameRate.ToString()));
+                power.Add(compactRate);
+                compactRate.RegisterValueChangedCallback(evt => output.SetCompactFrameRate(int.Parse(evt.newValue)));
+            }
+            var powerHint = new Label("Caps unfocused windows at 30 FPS and pauses avatar rendering when minimized. Live outputs and recording take priority.");
+            powerHint.AddToClassList("description"); power.Add(powerHint);
             var states = new List<Label>(); var buttons = new List<Button>();
             Action refreshCamera = null;
             foreach (var channel in output.Channels)
@@ -39,15 +55,40 @@ namespace Sakura.Unity
             {
                 if (output == null) return;
                 quality.SetValueWithoutNotify(quality.choices[(int)output.Preset]); rate.SetValueWithoutNotify(output.FrameRate.ToString());
+                lowPower.text = output.LowPower ? "Low-power mode on" : "Low-power mode off";
+                compactRate?.SetEnabled(output.LowPower);
                 for (int i = 0; i < output.Channels.Length; i++)
                 {
-                    var channel = output.Channels[i]; states[i].text = channel.Id + ": " + (channel.Enabled ? "sending; " + channel.Frames + " accepted frames" : "off");
+                    var channel = output.Channels[i];
                     buttons[i].text = channel.Busy ? "Working…" : channel.Enabled ? "Stop " + channel.Id : "Start " + channel.Id; buttons[i].SetEnabled(!channel.Busy);
                 }
                 record.text = output.SavingRecording ? "Finishing…" : output.Recording ? "Stop recording" : "Record WebM"; record.SetEnabled(!output.SavingRecording);
+                test.SetEnabled(!output.Recording && !output.SavingRecording);
+                testResult.text = output.RecordingTestResult ?? "";
+                testResult.style.display = string.IsNullOrEmpty(output.RecordingTestResult) ? DisplayStyle.None : DisplayStyle.Flex;
                 status.text = output.Status;
                 refreshCamera?.Invoke();
             }
+            double lastSample = Time.realtimeSinceStartupAsDouble;
+            long lastCaptured = output.CapturedFrames;
+            void RefreshHealth()
+            {
+                if (output == null) return;
+                double now = Time.realtimeSinceStartupAsDouble;
+                double elapsed = Math.Max(.001, now - lastSample);
+                long captured = output.CapturedFrames;
+                metrics.text = $"Target {output.FrameRate} FPS · Captured {(captured - lastCaptured) / elapsed:0.0} FPS\nRender cap {Application.targetFrameRate} FPS · GPU skips {output.SkippedFrames}";
+                lastSample = now; lastCaptured = captured;
+                for (int i = 0; i < output.Channels.Length; i++)
+                {
+                    var channel = output.Channels[i];
+                    var age = channel.LastAcceptedAt < 0 ? "waiting for first frame" : $"last accepted {now - channel.LastAcceptedAt:0.0}s ago";
+                    states[i].text = channel.Enabled ? $"{channel.Frames} accepted by sender · {age}" : "Off";
+                    states[i].style.whiteSpace = WhiteSpace.Normal;
+                }
+            }
+            owner.schedule.Execute(RefreshHealth).Every(1000);
+            RefreshHealth();
             output.Changed += Refresh; owner.RegisterCallback<DetachFromPanelEvent>(_ => { if (output != null) output.Changed -= Refresh; }); Refresh();
         }
 

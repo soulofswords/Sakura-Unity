@@ -28,6 +28,10 @@ namespace Sakura.Unity
         private SakuraVoice voice;
         private SakuraTracking tracking;
         private SakuraOutput output;
+        private SakuraPluginBridge pluginBridge;
+        private SakuraVmc vmc;
+        private Label companionCaption;
+        private bool companionCaptions;
         private SakuraAvatarActions avatarActions;
         private SakuraWindow nativeWindow;
         private SakuraLiveChat liveChat;
@@ -54,6 +58,7 @@ namespace Sakura.Unity
         private bool propsLibrary;
         private float chatExpandedHeight = 520;
         private int replyVisualRevision;
+        private bool historyLoaded;
         private int panelAnimation, chromeAnimation;
         private InputAction hideShortcut, transparencyShortcut;
         private readonly Dictionary<string, Button> navigation = new Dictionary<string, Button>();
@@ -117,9 +122,11 @@ namespace Sakura.Unity
             _ = GetComponent<SakuraLipSync>() ?? gameObject.AddComponent<SakuraLipSync>();
             (GetComponent<SakuraMotionRecorder>() ?? gameObject.AddComponent<SakuraMotionRecorder>()).Initialize(backend, viewport);
             (GetComponent<SakuraExportWatch>() ?? gameObject.AddComponent<SakuraExportWatch>()).Initialize(backend, viewport);
-            (GetComponent<SakuraPluginBridge>() ?? gameObject.AddComponent<SakuraPluginBridge>()).Initialize(backend, viewport);
+            pluginBridge = GetComponent<SakuraPluginBridge>() ?? gameObject.AddComponent<SakuraPluginBridge>();
+            pluginBridge.Initialize(backend, viewport);
             (GetComponent<SakuraParameterMappings>() ?? gameObject.AddComponent<SakuraParameterMappings>()).Initialize(backend, viewport);
-            (GetComponent<SakuraVmc>() ?? gameObject.AddComponent<SakuraVmc>()).Initialize(viewport);
+            vmc = GetComponent<SakuraVmc>() ?? gameObject.AddComponent<SakuraVmc>();
+            vmc.Initialize(viewport);
             output = GetComponent<SakuraOutput>() ?? gameObject.AddComponent<SakuraOutput>();
             output.Initialize(backend, viewport);
             var stage = GetComponent<SakuraStage>() ?? gameObject.AddComponent<SakuraStage>();
@@ -181,6 +188,7 @@ namespace Sakura.Unity
             Button("×", () => { if (Application.isEditor) SetStatus("Use Unity’s Play button to leave the preview."); else Application.Quit(); }, windows);
 
             var workspace = Element("workspace", root);
+            companionCaptions = PlayerPrefs.GetInt("sakura.companion.captions", 0) == 1;
             dock = Element("dock", workspace);
             dock.name = "companion-dock";
             BuildDock();
@@ -216,6 +224,9 @@ namespace Sakura.Unity
             };
             stageMessage = Label("Your character’s new stage", "stage-heading", stage);
             Label("Native Unity renderer migration", "stage-caption", stage);
+            companionCaption = Label("", "companion-caption", workspace);
+            companionCaption.pickingMode = PickingMode.Ignore;
+            companionCaption.style.display = DisplayStyle.None;
             Label("Choose a PMX, VRM or Live2D character from your library.", "stage-note", stage);
 
             BuildChat(workspace);
@@ -714,11 +725,23 @@ namespace Sakura.Unity
                     (GetComponent<SakuraVoiceChanger>() ?? gameObject.AddComponent<SakuraVoiceChanger>()).BuildPanel(panelBody);
                 }
             }
-            else if (name == "Background") new SakuraStagePanel(backend, viewport, panelBody, propsLibrary);
+            else if (name == "Background")
+            {
+                (GetComponent<SakuraScenePresets>() ?? gameObject.AddComponent<SakuraScenePresets>()).BuildPanel(
+                    backend, viewport, GetComponent<SakuraBackdrop>(), GetComponent<SakuraStageItems>(), panelBody);
+                new SakuraStagePanel(backend, viewport, panelBody, propsLibrary);
+            }
             else if (name == "Collab") GetComponent<SakuraNativeCollab>().BuildPanel(panelBody);
             else if (name == "Memory & privacy") BuildMemoryPrivacy();
             else if (name == "Voice & speech")
             {
+                var captionsCard = Element("card", panelBody); Label("Companion captions", "card-title", captionsCard);
+                var captions = new Toggle("Show captions while Sakura speaks") { value = companionCaptions }; captionsCard.Add(captions);
+                captions.RegisterValueChangedCallback(change =>
+                {
+                    companionCaptions = change.newValue;
+                    PlayerPrefs.SetInt("sakura.companion.captions", companionCaptions ? 1 : 0);
+                });
                 new SakuraSettingsPanel(backend, panelBody, ApplyTheme, "Voice", false);
                 var inputCard = Element("card", panelBody); Label("Microphone", "card-title", inputCard);
                 Button(voice.Listening ? "Microphone ON · turn off" : "Microphone OFF · turn on", () => { if (voice.Listening) voice.StopListening(); else voice.StartListening(); ShowPanel(name); }, inputCard);
@@ -870,7 +893,22 @@ namespace Sakura.Unity
 
         private void Update()
         {
+            if (companionCaption != null)
+            {
+                string caption = companionCaptions && CurrentMode == "Companion" && !characterOnly && voice != null && voice.Speaking ? voice.SpokenCaption ?? "" : "";
+                if (companionCaption.text != caption)
+                {
+                    companionCaption.text = caption;
+                    companionCaption.style.display = caption.Length == 0 ? DisplayStyle.None : DisplayStyle.Flex;
+                }
+            }
+            if (output != null)
+                output.SetDesktopState(CurrentMode == "Companion" && root.ClassListContains("compact"),
+                    Application.isFocused, nativeWindow != null && nativeWindow.IsMinimized,
+                    (vmc != null && vmc.Sending) || (pluginBridge != null && pluginBridge.Connected));
             if (!splashDismissed && backend != null && backend.Connected && !initialCatalog) DismissSplash();
+            if (!historyLoaded && backend != null && backend.Connected && !vtuberEdition)
+            { historyLoaded = true; LoadChatHistory(); }
             if (!voicePrepStarted && backend != null && backend.Connected && !vtuberEdition && !SakuraInstances.IsSecondary) { voicePrepStarted = true; StartVoicePrep(); }
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
             SakuraBrowserPreview.UpdateAll();
@@ -892,7 +930,7 @@ namespace Sakura.Unity
             {
                 var converter = new Foldout { text = "VRM ↔ PMX Converter", value = false };
                 modelsHost.Add(converter);
-                new SakuraModelConverterPanel(backend, catalog, viewport.LoadedModelPath, converter, backend.RefreshCatalog);
+                new SakuraModelConverterPanel(backend, catalog, viewport.LoadedModelPath, converter, backend.RefreshCatalog, ReceiveImportedModel);
             });
             Button("Replay quick setup", () => SakuraSetupGuide.Attach(this, root).Open(), panelBody);
         }
@@ -991,6 +1029,11 @@ namespace Sakura.Unity
 
         private void BuildCatalog()
         {
+            var report = new Foldout { name = "model-import-report", text = "Model import report", value = false };
+            report.AddToClassList("card");
+            var details = Label(viewport.ImportReport ?? "Load a model to see its report.", "description", report);
+            details.name = "model-import-details"; details.style.whiteSpace = WhiteSpace.Normal;
+            panelBody.Add(report);
             catalogSelectionLabels.Clear();
             var card = Element("card", panelBody);
             Label("Your character library", "card-title", card);
@@ -1233,7 +1276,12 @@ namespace Sakura.Unity
             RefreshModelPhysics();
             if (!panel.ClassListContains("panel-closed"))
             {
-                if (CurrentPanel == "Character") RefreshCatalogSelectionLabels();
+                if (CurrentPanel == "Character")
+                {
+                    RefreshCatalogSelectionLabels();
+                    var report = panelBody.Q<Label>("model-import-details");
+                    if (report != null) report.text = viewport.ImportReport ?? "Model report unavailable.";
+                }
                 else if (CurrentPanel == "Model Settings" || CurrentPanel == "Expressions & hotkeys") ShowPanel(CurrentPanel);
             }
         }
@@ -1259,8 +1307,34 @@ namespace Sakura.Unity
                 } catch (Newtonsoft.Json.JsonException failure) { SetStatus("Could not read physics settings: " + failure.Message); }
             });
         }
-        private void ReceiveImportedModel(string path) { ClosePanel(); _ = viewport.LoadModel(backend.SourceFolder, path); }
+        private async void ReceiveImportedModel(string path)
+        {
+            if (viewport.Loading) { SetStatus("Wait for the current model to finish loading, then select the imported model."); return; }
+            ClosePanel();
+            await viewport.LoadModel(backend.SourceFolder, path);
+            if (this == null) return;
+            ShowPanel("Character");
+            var report = panelBody.Q<Foldout>("model-import-report");
+            if (report == null) return;
+            report.value = true;
+            if (!string.IsNullOrEmpty(viewport.LastImportError))
+                report.Q<Label>("model-import-details").text = viewport.LastImportError;
+        }
         private void SetStatus(string text) { if (status != null) status.text = text; }
+        private void LoadChatHistory()
+        {
+            backend.LoadChatHistory((items, error) =>
+            {
+                if (this == null || error != null || items == null || items.Count == 0 || messages == null || messages.contentContainer.childCount > 0) return;
+                foreach (var item in items.OfType<JObject>())
+                {
+                    string role = (string)item["role"], text = (string)item["text"];
+                    if (string.IsNullOrWhiteSpace(text)) continue;
+                    Label(text, role == "user" ? "user-message" : "message", messages.contentContainer);
+                }
+                messages.schedule.Execute(() => messages.scrollOffset = new Vector2(0, float.MaxValue));
+            });
+        }
         private void ReceiveReply(string text) { Label(text, "message", messages.contentContainer); SetStatus(text); messages.schedule.Execute(() => messages.scrollOffset = new Vector2(0, float.MaxValue)); }
         private void ShowEvidence(JObject reply)
         {
