@@ -10,10 +10,23 @@ import subprocess
 import threading
 
 
+def resolve_python(python=None):
+    """Prefer the runtime bundled next to this script, then the local dev venv."""
+    if python:
+        return Path(python)
+    configured = os.environ.get('SAKURA_TRACKING_PYTHON')
+    if configured:
+        return Path(configured)
+    bundled = Path(__file__).resolve().with_name('SakuraTracking-venv') / 'Scripts' / 'python.exe'
+    if bundled.is_file():
+        return bundled
+    return Path('C:/AI/SakuraTracking-venv/Scripts/python.exe')
+
+
 class TrackingProcess:
     def __init__(self, source, python=None):
         self.source = Path(source)
-        self.python = Path(python or os.environ.get('SAKURA_TRACKING_PYTHON', 'C:/AI/SakuraTracking-venv/Scripts/python.exe'))
+        self.python = resolve_python(python)
         self.process = None
         self.lock = threading.RLock()
         self.reader = ThreadPoolExecutor(max_workers=1, thread_name_prefix='SakuraTrackingReader')
@@ -38,7 +51,7 @@ class TrackingProcess:
             if self.process is not None and self.process.poll() is None:
                 return {'ready': True}
             if not self.python.is_file():
-                raise RuntimeError('Install the isolated MediaPipe runtime at C:/AI/SakuraTracking-venv or set SAKURA_TRACKING_PYTHON.')
+                raise RuntimeError('CPU tracking runtime is missing. Reinstall Sakura or set SAKURA_TRACKING_PYTHON to a Python environment with MediaPipe.')
             models = self.source / 'static' / 'vendor' / 'tracking'
             if not all((models / name).is_file() for name in ('face_landmarker.task', 'hand_landmarker.task', 'pose_landmarker_lite.task')):
                 raise RuntimeError('The existing Sakura local tracking models are missing.')

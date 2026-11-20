@@ -23,6 +23,15 @@ class TrackingChecks(unittest.TestCase):
         tracker.stop()
         self.assertIsNone(tracker.process)
 
+    def test_python_override_and_bundled_path_resolution(self):
+        from unittest.mock import patch
+        import unity_tracking_api
+        with patch.dict('os.environ', {'SAKURA_TRACKING_PYTHON': 'C:/custom/python.exe'}):
+            self.assertEqual(unity_tracking_api.resolve_python(), Path('C:/custom/python.exe'))
+        self.assertEqual(unity_tracking_api.resolve_python('D:/other/python.exe'), Path('D:/other/python.exe'))
+        with patch.dict('os.environ', {}, clear=True), patch.object(Path, 'is_file', return_value=False):
+            self.assertTrue(unity_tracking_api.resolve_python().as_posix().endswith('SakuraTracking-venv/Scripts/python.exe'))
+
 
 if __name__ == '__main__':
     unittest.main()

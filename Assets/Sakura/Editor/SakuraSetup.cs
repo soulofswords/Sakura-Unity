@@ -64,7 +64,7 @@ namespace Sakura.Unity.Editor
             studio.ToggleTheme();
             studio.ToggleTheme();
             bool rejectedTraversal = false;
-            try { SakuraAvatarViewport.ResolveCharacterPath(@"F:\AI\assistant\Sakura", "../../outside.vrm"); }
+            try { SakuraAvatarViewport.ResolveCharacterPath(SakuraBackend.EditorSourceFolder, "../../outside.vrm"); }
             catch (ArgumentException) { rejectedTraversal = true; }
             if (!rejectedTraversal) throw new InvalidOperationException("Model path traversal was accepted");
             var viewport = UnityEngine.Object.FindFirstObjectByType<SakuraAvatarViewport>();

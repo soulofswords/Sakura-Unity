@@ -22,7 +22,8 @@ namespace Sakura.Unity
 
     public sealed partial class SakuraBackend : MonoBehaviour
     {
-        public string SourceFolder = @"F:\AI\assistant\Sakura";
+        public static string EditorSourceFolder => Environment.GetEnvironmentVariable("SAKURA_EDITOR_SOURCE") ?? @"C:\AI\Sakura Unity Runtime\Sakura";
+        public string SourceFolder = "";
         public bool VtuberEdition { get; set; }
         public event Action<CharacterEntry[]> CatalogReceived;
         public event Action<string> StatusChanged;
@@ -49,7 +50,11 @@ namespace Sakura.Unity
 
         private void Awake()
         {
-            if (Application.isEditor) return;
+            if (Application.isEditor)
+            {
+                if (string.IsNullOrWhiteSpace(SourceFolder)) SourceFolder = EditorSourceFolder;
+                return;
+            }
             string bundled = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Sakura");
             SourceFolder = bundled;
         }
@@ -277,8 +282,19 @@ namespace Sakura.Unity
                         : "Backend stopped (exit " + exitCode + "). Connect again to retry.");
                 });
                 server.Start(); server.BeginOutputReadLine(); server.BeginErrorReadLine();
+                StartCoroutine(WaitForBridge(server));
             }
             catch (Exception error) { server?.Dispose(); server = null; StatusChanged?.Invoke(error.Message); }
+        }
+
+        private IEnumerator WaitForBridge(Process process)
+        {
+            float deadline = Time.realtimeSinceStartup + 120;
+            while (identity == null && process != null && !process.HasExited && Time.realtimeSinceStartup < deadline)
+                yield return null;
+            if (identity != null || process == null || process.HasExited) yield break;
+            serverStartupError = "The backend did not become ready within 120 seconds.";
+            try { process.Kill(); } catch (Exception) { }
         }
 
         private UnityWebRequest Request(string route)
@@ -340,7 +356,11 @@ namespace Sakura.Unity
                     try
                     {
                         string audio = Newtonsoft.Json.Linq.JObject.Parse(json).Value<string>("audio");
-                        if (ValidAudioPath(audio)) AudioReplyReceived?.Invoke(audio);
+                        if (ValidAudioPath(audio))
+                        {
+                            GetComponent<SakuraVoice>()?.SetSpeechCaption(reply);
+                            AudioReplyReceived?.Invoke(audio);
+                        }
                         else ReleasePendingReply();
                     }
                     catch (Newtonsoft.Json.JsonException) { ReleasePendingReply(); }
@@ -530,6 +550,20 @@ namespace Sakura.Unity
             ReplyReceived?.Invoke(text);
             StatusChanged?.Invoke("Phone conversation synced.");
             return true;
+        }
+
+        public void LoadChatHistory(Action<Newtonsoft.Json.Linq.JArray, string> completed)
+        {
+            Api("/api/unity/chat-history?limit=20", null, (json, error) =>
+            {
+                if (error != null) { completed(null, error); return; }
+                try
+                {
+                    var messages = Newtonsoft.Json.Linq.JObject.Parse(json)["messages"] as Newtonsoft.Json.Linq.JArray;
+                    completed(messages ?? new Newtonsoft.Json.Linq.JArray(), null);
+                }
+                catch (Newtonsoft.Json.JsonException) { completed(null, "The backend returned an unreadable chat history."); }
+            });
         }
 
         public void UploadAudio(byte[] wav, Action<string, string> completed)

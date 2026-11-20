@@ -194,7 +194,7 @@ namespace Sakura.Unity.Editor
             if (studio == null || !Application.isPlaying) throw new InvalidOperationException("Enter Studio Play mode first.");
             studio.SwitchMode("Companion");
             var viewport = studio.GetComponent<SakuraAvatarViewport>();
-            await viewport.LoadModel(@"F:\AI\assistant\Sakura","pmx/Ringo/Ringo.pmx");
+            await viewport.LoadModel(SakuraBackend.EditorSourceFolder,"pmx/Ringo/Ringo.pmx");
             if (viewport.Pmx == null) throw new Exception(viewport.LastImportError ?? "PMX was not loaded.");
             studio.ShowPanel("Model Settings");
             var root = studio.GetComponent<UIDocument>().rootVisualElement;

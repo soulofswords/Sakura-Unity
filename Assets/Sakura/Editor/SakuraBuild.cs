@@ -116,6 +116,11 @@ namespace Sakura.Unity.Editor
                 string tools = Path.Combine(destination,"Tools"); Directory.CreateDirectory(tools);
                 foreach(string filename in new[] { "backend_bridge.py", "unity_tracking_api.py", "unity_tracking_worker.py", "unity_wake.py", "vrm_pmx_convert.py", "migrate_library.py", "backup_model_library.py" })
                     File.Copy(Path.Combine("Tools", filename), Path.Combine(tools, filename), true);
+                // CPU face/hand tracking runs in an isolated MediaPipe environment.
+                // Ship it beside the bridge so a clean install does not depend on C:/AI.
+                string trackingVenv = Environment.GetEnvironmentVariable("SAKURA_TRACKING_VENV") ?? @"C:\AI\SakuraTracking-venv";
+                if (Directory.Exists(trackingVenv))
+                    CopyDirectory(trackingVenv, Path.Combine(tools, "SakuraTracking-venv"));
                 File.WriteAllText(Path.Combine(destination,"TEST-BUILD.txt"),
                     "Unpackaged Sakura Unity player. Stage it with Tools/package_windows.py to bundle the backend and runtime.\n");
                 return executable;
@@ -131,6 +136,18 @@ namespace Sakura.Unity.Editor
                 if (alphaOutput != null) { alphaOutput.boolValue = previousPipelineAlpha; pipelineState.ApplyModifiedPropertiesWithoutUndo(); AssetDatabase.SaveAssetIfDirty(pipeline); }
                 if(previousEdition == null) AssetDatabase.DeleteAsset(editionFile);
                 else {File.WriteAllBytes(editionFile,previousEdition);AssetDatabase.ImportAsset(editionFile);}
+            }
+        }
+
+        private static void CopyDirectory(string source, string destination)
+        {
+            Directory.CreateDirectory(destination);
+            foreach (string file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+            {
+                string relative = Path.GetRelativePath(source, file);
+                string target = Path.Combine(destination, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(target));
+                File.Copy(file, target, true);
             }
         }
     }

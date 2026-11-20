@@ -49,6 +49,51 @@ class BridgeTests(unittest.TestCase):
         install.assert_called_once_with()
         remove.assert_called_once_with()
 
+    def test_chat_history_returns_only_dialogue_and_honours_limit(self):
+        import asyncio
+        import httpx
+        import threading
+        from fastapi import FastAPI
+
+        class FakeModel:
+            _lock = threading.RLock()
+            def _dialogue_tail(self):
+                return [
+                    {'role': 'user', 'content': 'hello'},
+                    {'role': 'assistant', 'content': 'hi'},
+                    {'role': 'user', 'content': 'third'},
+                ]
+
+        app = FastAPI()
+        self.bridge.install_unity_lifecycle(types.SimpleNamespace(app=app, EDITION='companion', llm=FakeModel()))
+
+        async def run():
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://localhost') as client:
+                result = await client.get('/api/unity/chat-history?limit=2')
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(result.json(), {'messages': [
+                    {'role': 'assistant', 'text': 'hi'},
+                    {'role': 'user', 'text': 'third'},
+                ]})
+                empty = await client.get('/api/unity/chat-history?limit=0')
+                self.assertEqual(empty.json()['messages'][0]['text'], 'third')
+
+        asyncio.run(run())
+
+    def test_chat_history_is_empty_when_ai_is_not_loaded(self):
+        import asyncio
+        import httpx
+        from fastapi import FastAPI
+
+        app = FastAPI()
+        self.bridge.install_unity_lifecycle(types.SimpleNamespace(app=app, EDITION='companion'))
+
+        async def run():
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://localhost') as client:
+                self.assertEqual((await client.get('/api/unity/chat-history')).json(), {'messages': []})
+
+        asyncio.run(run())
+
     def test_offline_wake_route_is_bounded_and_mode_gated(self):
         import asyncio
         import httpx

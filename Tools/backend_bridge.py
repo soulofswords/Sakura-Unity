@@ -154,6 +154,28 @@ def install_unity_lifecycle(module, source=None):
         return {'services_started': service_context is not None, 'mode': mode,
                 'tracking_only': getattr(module.app.state, 'tracking_only', False)}
 
+    @module.app.get('/api/unity/chat-history')
+    async def chat_history(limit: int = 20):
+        """Return the persisted dialogue tail for the desktop chat transcript.
+
+        Only user/assistant text is exposed. System prompts, tool payloads and
+        image data stay inside the backend; the native client never needs them.
+        """
+        language_model = getattr(module, 'llm', None)
+        if language_model is None:
+            return {'messages': []}
+        try:
+            limit = max(1, min(int(limit), 40))
+            with language_model._lock:
+                items = language_model._dialogue_tail()[-limit:]
+        except Exception:
+            return {'messages': []}
+        return {'messages': [
+            {'role': item['role'], 'text': item['content'][:4000]}
+            for item in items
+            if item.get('role') in ('user', 'assistant') and isinstance(item.get('content'), str)
+        ]}
+
     camera_driver_lock = asyncio.Lock()
 
     @module.app.get('/api/unity/camera-driver')

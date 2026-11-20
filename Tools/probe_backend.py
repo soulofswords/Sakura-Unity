@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import sys
 
-source = Path(r'F:\AI\assistant\Sakura')
+source = Path(os.environ.get('SAKURA_EDITOR_SOURCE', r'C:\AI\Sakura Unity Runtime\Sakura'))
 os.environ['SAKURA_DESKTOP'] = '1'
 sys.path.insert(0, str(source))
 import app

@@ -21,7 +21,7 @@ namespace Sakura.Unity.Editor
             EditorWindow.GetWindow(Type.GetType("UnityEditor.GameView,UnityEditor")).Focus();
             var viewport = UnityEngine.Object.FindFirstObjectByType<SakuraAvatarViewport>();
             if (viewport == null) throw new Exception("Start the Sakura scene first.");
-            await viewport.LoadModel(@"F:\AI\assistant\Sakura", "pmx/Ringo/Ringo.pmx");
+            await viewport.LoadModel(SakuraBackend.EditorSourceFolder, "pmx/Ringo/Ringo.pmx");
             if (viewport.Pmx == null || viewport.LastImportError != null) throw new Exception(viewport.LastImportError ?? "PMX tools missing.");
             var pmx = viewport.Pmx;
             string file = pmx.StorageFile;
@@ -85,7 +85,7 @@ namespace Sakura.Unity.Editor
                 if ((bone.localPosition - pmx.Instance.BindLocalPositions[0]).sqrMagnitude > .000001f) throw new Exception("Frozen bone moved.");
                 string snapshot = viewport.SaveSnapshot("pmx-tools-check");
                 if (new FileInfo(snapshot).Length < 500) throw new Exception("Snapshot was empty.");
-                await viewport.LoadModel(@"F:\AI\assistant\Sakura", "pmx/Ringo/Ringo.pmx");
+                await viewport.LoadModel(SakuraBackend.EditorSourceFolder, "pmx/Ringo/Ringo.pmx");
                 pmx = viewport.Pmx;
                 if (pmx.Settings.brightness != .5f || !pmx.Settings.frozen.Contains(0)) throw new Exception("PMX settings did not survive reload.");
                 if (pmx.GetPart(0).transparency != .5f || ((Texture2D)pmx.Instance.Materials[0].GetTexture("_BaseMap")).width != 16)
@@ -97,7 +97,7 @@ namespace Sakura.Unity.Editor
                 foreach (string imported in Directory.GetFiles(folder, "import-*.png").Where(path => !originalImports.Contains(path))) File.Delete(imported);
                 if (saved == null) { if (File.Exists(file)) File.Delete(file); } else File.WriteAllText(file, saved);
                 if (previousReplacement == null) { if (File.Exists(replacementFile)) File.Delete(replacementFile); } else File.WriteAllBytes(replacementFile, previousReplacement);
-                await viewport.LoadModel(@"F:\AI\assistant\Sakura", "pmx/Ringo/Ringo.pmx");
+                await viewport.LoadModel(SakuraBackend.EditorSourceFolder, "pmx/Ringo/Ringo.pmx");
             }
             idle = viewport.Idle;
             float before = idle.BreathValue;

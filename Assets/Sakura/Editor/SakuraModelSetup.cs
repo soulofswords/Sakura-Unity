@@ -77,7 +77,7 @@ namespace Sakura.Unity.Editor
             };
             foreach (var (format, path, output) in samples)
             {
-                await viewport.LoadModel(@"F:\AI\assistant\Sakura", path);
+                await viewport.LoadModel(SakuraBackend.EditorSourceFolder, path);
                 await Task.Delay(250);
                 if (!viewport.HasAvatar || viewport.LoadedFormat != format || viewport.LastImportError != null)
                     throw new Exception("Import failed for " + path + ": " + viewport.LastImportError);
@@ -104,7 +104,7 @@ namespace Sakura.Unity.Editor
                 await SakuraSetup.CaptureReference(@"C:\AI\Unity-Verification\" + output + ".png");
             }
             string lastFormat = viewport.LoadedFormat;
-            await viewport.LoadModel(@"F:\AI\assistant\Sakura", "pmx/missing-test-model.pmx");
+            await viewport.LoadModel(SakuraBackend.EditorSourceFolder, "pmx/missing-test-model.pmx");
             if (!viewport.HasAvatar || viewport.LoadedFormat != lastFormat || viewport.LastImportError == null)
                 throw new Exception("Failed-load recovery did not preserve the previous model.");
             await SakuraSetup.VerifyDoubleClick();
