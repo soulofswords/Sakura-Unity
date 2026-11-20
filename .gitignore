@@ -40,3 +40,8 @@ __pycache__/
 # Owner-imported Live2D Cubism samples are local reference assets, not app source.
 /Assets/Live2D/Cubism/Samples/
 /Assets/Live2D/Cubism/Samples.meta
+
+# Local test and verification output
+.pytest_cache/
+TestResults/
+*.trx
