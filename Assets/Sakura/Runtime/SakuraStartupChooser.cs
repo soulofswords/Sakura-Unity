@@ -32,6 +32,7 @@ namespace Sakura.Unity
         private IVisualElementScheduledItem localPoll;
         private readonly List<JObject> localModels = new List<JObject>();
         private bool busy, closed, localReady;
+        private float layoutScale = 1f;
         private bool? savedCloudKey;
         private string savedProvider = "gemini";
         private string savedLocalModel = "";
@@ -51,10 +52,14 @@ namespace Sakura.Unity
             overlay = new VisualElement { name = "startup-chooser" };
             overlay.AddToClassList("startup-chooser");
             root.Add(overlay);
-            studio.GetComponent<SakuraWindow>()?.SetStartupChooser(true);
-
+            var nativeWindow = studio.GetComponent<SakuraWindow>();
+            nativeWindow?.SetStartupChooser(true);
+            var workArea = nativeWindow != null ? nativeWindow.DisplayWorkArea : new Vector2Int(Screen.width, Screen.height);
+            layoutScale = SakuraWindow.StartupChooserScale(workArea);
             var card = new VisualElement { name = "startup-card" };
             card.AddToClassList("startup-card");
+            card.style.width = SakuraWindow.StartupDesignWidth * layoutScale;
+            card.style.height = SakuraWindow.StartupDesignHeight * layoutScale;
             overlay.Add(card);
 
             // Keep the same layout and allow shorter displays to scroll to the footer.
@@ -67,7 +72,7 @@ namespace Sakura.Unity
             card.Add(scroll);
             body = scroll.contentContainer;
             body.AddToClassList("startup-body");
-            body.style.width = Length.Percent(100); body.style.height = 692; body.style.flexShrink = 0;
+            body.style.width = Length.Percent(100); body.style.height = SakuraWindow.StartupBodyHeight * layoutScale; body.style.flexShrink = 0;
 
             var logo = new Image { image = Resources.Load<Texture2D>("Sakura/CompanionLogo"), pickingMode = PickingMode.Ignore };
             logo.AddToClassList("startup-logo"); body.Add(logo); Place(logo, 32, 14, 22, 22);
@@ -163,11 +168,11 @@ namespace Sakura.Unity
             var arrow = new Label("›"); arrow.AddToClassList("startup-mode-arrow"); card.Add(arrow);
         }
 
-        private static void Place(VisualElement element, float left, float top, float width, float height)
+        private void Place(VisualElement element, float left, float top, float width, float height)
         {
             element.style.position = Position.Absolute;
-            element.style.left = Length.Percent(left / 618 * 100); element.style.top = top;
-            element.style.width = Length.Percent(width / 618 * 100); element.style.height = height;
+            element.style.left = Length.Percent(left / 618 * 100); element.style.top = top * layoutScale;
+            element.style.width = Length.Percent(width / 618 * 100); element.style.height = height * layoutScale;
             element.style.marginLeft = 0; element.style.marginRight = 0;
             element.style.marginTop = 0; element.style.marginBottom = 0;
         }

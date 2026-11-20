@@ -67,6 +67,19 @@ namespace Sakura.Unity
                 button.EnableInClassList("tab-selected", (string)button.userData == selected);
             if (selected == "General")
             {
+                var connectionCard = Card("Backend connection");
+                var connectionStatus = new Label(); connectionStatus.style.whiteSpace = WhiteSpace.Normal;
+                connectionCard.Add(connectionStatus);
+                void RefreshConnection()
+                {
+                    if (!alive) return;
+                    connectionStatus.text = backend.Connected
+                        ? "Connected to Sakura’s local backend."
+                        : "The backend is stopped. Automatic recovery runs three times, then you can retry manually here.";
+                }
+                AddButton("Connect again", () => { RefreshConnection(); backend.Connect(); }, connectionCard);
+                connectionCard.schedule.Execute(RefreshConnection).Every(1000);
+                RefreshConnection();
                 var card = Card("Updates & reinstall");
                 Check(card, "Keep my settings when reinstalling", "preserve_configuration_on_reinstall");
                 Text("Keep your preferences through app updates and reinstalls. Your imported models, voices and artwork are kept.", "description", card);

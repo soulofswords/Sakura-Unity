@@ -87,15 +87,14 @@ namespace Sakura.Unity
             QualitySettings.vSyncCount = 0;
             var document = GetComponent<UIDocument>();
             if (document == null) document = gameObject.AddComponent<UIDocument>();
-            if (document.panelSettings == null)
-            {
-                var settings = ScriptableObject.CreateInstance<PanelSettings>();
-                settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("Sakura/StudioTheme");
-                settings.scaleMode = PanelScaleMode.ConstantPixelSize;
-                settings.scale = 1;
-                document.panelSettings = settings;
-            }
-            document.panelSettings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("Sakura/StudioTheme");
+            if (document.panelSettings == null) document.panelSettings = ScriptableObject.CreateInstance<PanelSettings>();
+            var panelSettings = document.panelSettings;
+            panelSettings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("Sakura/StudioTheme");
+            panelSettings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
+            panelSettings.referenceResolution = new Vector2Int(1280, 800);
+            panelSettings.screenMatchMode = PanelScreenMatchMode.MatchWidthOrHeight;
+            panelSettings.match = .5f;
+            panelSettings.scale = 1;
             root = document.rootVisualElement;
             root.Clear(); root.AddToClassList("studio");
             root.style.unityFontDefinition = FontDefinition.FromFont(Resources.Load<Font>("Sakura/Fonts/DMSans") ?? Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"));

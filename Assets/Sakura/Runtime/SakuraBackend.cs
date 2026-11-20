@@ -20,6 +20,23 @@ namespace Sakura.Unity
     [Serializable] internal class ModeRequest { public string mode; public int revision; }
     [Serializable] public class ApiReply { public bool ok; public bool configured; public bool confirmation_required; public string error; public string message; public string url; }
 
+    /// <summary>Bounded retry schedule for an unexpectedly stopped local bridge.</summary>
+    public sealed class ReconnectBackoff
+    {
+        public const int MaxRetries = 3;
+        public const float BaseDelaySeconds = 2f;
+        public int Retries { get; private set; }
+        public bool Exhausted => Retries >= MaxRetries;
+        public void Reset() => Retries = 0;
+        public bool TryNext(out float delay)
+        {
+            if (Exhausted) { delay = 0f; return false; }
+            Retries++;
+            delay = BaseDelaySeconds * (1 << (Retries - 1));
+            return true;
+        }
+    }
+
     public sealed partial class SakuraBackend : MonoBehaviour
     {
         public static string EditorSourceFolder => Environment.GetEnvironmentVariable("SAKURA_EDITOR_SOURCE") ?? @"C:\AI\Sakura Unity Runtime\Sakura";
@@ -44,6 +61,8 @@ namespace Sakura.Unity
         private Process modelToolProcess;
         private BridgeIdentity identity;
         private string serverStartupError;
+        private readonly ReconnectBackoff reconnect = new ReconnectBackoff();
+        private bool everConnected, recovering, shuttingDown;
         private bool startupGreetingRequested;
         private string pendingReply;
         private readonly ConcurrentQueue<Action> pending = new ConcurrentQueue<Action>();
@@ -73,6 +92,8 @@ namespace Sakura.Unity
         {
             while (pending.TryDequeue(out var action)) action();
         }
+
+        private void OnApplicationQuit() => shuttingDown = true;
 
         private ProcessStartInfo Command(bool serve)
         {
@@ -221,13 +242,16 @@ namespace Sakura.Unity
 
         public void Connect()
         {
-            if (server != null) return;
+            if (shuttingDown || server != null) return;
+            // A manual reconnect after exhausted retries gets a fresh backoff window.
+            if (!recovering) reconnect.Reset();
             try
             {
                 StatusChanged?.Invoke("Starting the existing Sakura services…");
                 serverStartupError = null;
-                server = new Process { StartInfo = Command(true), EnableRaisingEvents = true };
-                server.OutputDataReceived += (_, args) =>
+                var process = new Process { StartInfo = Command(true), EnableRaisingEvents = true };
+                server = process;
+                process.OutputDataReceived += (_, args) =>
                 {
                     if (args.Data == null) return;
                     if (args.Data.StartsWith("SAKURA_FOCUS ", StringComparison.Ordinal))
@@ -264,27 +288,57 @@ namespace Sakura.Unity
                         StartCoroutine(CheckConnection());
                     });
                 };
-                server.ErrorDataReceived += (_, args) =>
+                process.ErrorDataReceived += (_, args) =>
                 {
                     if (string.IsNullOrWhiteSpace(args.Data)) return;
                     // Keep diagnostics useful without copying arbitrary backend logs into the chat/status UI.
                     if (serverStartupError == null) serverStartupError = "The backend exited before it became ready (" + args.Data.Length + " characters of diagnostic output).";
                 };
-                server.Exited += (_, args) => pending.Enqueue(() =>
+                process.Exited += (_, args) => pending.Enqueue(() =>
                 {
+                    if (!ReferenceEquals(server, process)) return;
                     int exitCode = -1;
-                    try { exitCode = server?.ExitCode ?? -1; } catch (InvalidOperationException) { }
+                    try { exitCode = process.ExitCode; } catch (InvalidOperationException) { }
                     string failure = serverStartupError;
                     Connected = false; Busy = false; identity = null; agentToken = null;
-                    server?.Dispose(); server = null;
-                    StatusChanged?.Invoke(!string.IsNullOrWhiteSpace(failure)
+                    process.Dispose(); server = null;
+                    bool unexpected = everConnected && !shuttingDown;
+                    if (unexpected && !recovering) StartCoroutine(RecoverBackend());
+                    else if (!unexpected) StatusChanged?.Invoke(!string.IsNullOrWhiteSpace(failure)
                         ? "Backend failed to start: " + failure
                         : "Backend stopped (exit " + exitCode + "). Connect again to retry.");
                 });
-                server.Start(); server.BeginOutputReadLine(); server.BeginErrorReadLine();
-                StartCoroutine(WaitForBridge(server));
+                process.Start(); process.BeginOutputReadLine(); process.BeginErrorReadLine();
+                StartCoroutine(WaitForBridge(process));
             }
             catch (Exception error) { server?.Dispose(); server = null; StatusChanged?.Invoke(error.Message); }
+        }
+
+        private IEnumerator RecoverBackend()
+        {
+            if (recovering) yield break;
+            recovering = true;
+            try
+            {
+                while (!shuttingDown && !Connected && reconnect.TryNext(out float delay))
+                {
+                    int attempt = reconnect.Retries;
+                    StatusChanged?.Invoke("Backend stopped. Reconnecting in " + delay.ToString("0") +
+                        " seconds (attempt " + attempt + "/" + ReconnectBackoff.MaxRetries + ")…");
+                    yield return new WaitForSecondsRealtime(delay);
+                    if (shuttingDown || Connected) yield break;
+                    StatusChanged?.Invoke("Reconnecting to Sakura (attempt " + attempt + "/" + ReconnectBackoff.MaxRetries + ")…");
+                    Connect();
+                    float deadline = Time.realtimeSinceStartup + 120;
+                    while (!shuttingDown && !Connected && server != null && Time.realtimeSinceStartup < deadline) yield return null;
+                    if (Connected) { reconnect.Reset(); yield break; }
+                    if (server != null) { try { server.Kill(); } catch (Exception) { } }
+                    for (int frame = 0; frame < 10 && server != null && !shuttingDown; frame++) yield return null;
+                }
+                if (!shuttingDown && !Connected)
+                    StatusChanged?.Invoke("Automatic reconnect stopped after " + ReconnectBackoff.MaxRetries + " attempts. Choose Connect again to retry.");
+            }
+            finally { recovering = false; }
         }
 
         private IEnumerator WaitForBridge(Process process)
@@ -316,7 +370,12 @@ namespace Sakura.Unity
                 yield return request.SendWebRequest();
                 Connected = request.result == UnityWebRequest.Result.Success;
                 StatusChanged?.Invoke(Connected ? "Connected to Sakura’s authenticated local backend." : "Backend is unavailable. " + request.error);
-                if (Connected) SetMode(Mode);
+                if (Connected)
+                {
+                    everConnected = true;
+                    reconnect.Reset();
+                    SetMode(Mode);
+                }
             }
         }
 
@@ -752,6 +811,7 @@ namespace Sakura.Unity
 
         private void OnDestroy()
         {
+            shuttingDown = true;
             chatLifetime.Cancel(); chatLifetime.Dispose();
             foreach (var process in new[] { server, catalogProcess, importProcess, modelToolProcess })
             {

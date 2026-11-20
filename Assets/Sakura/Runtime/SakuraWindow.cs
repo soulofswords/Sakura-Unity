@@ -8,7 +8,30 @@ namespace Sakura.Unity
     public sealed partial class SakuraWindow : MonoBehaviour
     {
         private bool startupChooser;
+        public const float StartupDesignWidth = 620f;
+        public const float StartupDesignHeight = 695f;
+        public const float StartupBodyWidth = 618f;
+        public const float StartupBodyHeight = 692f;
         public event Action<bool> VisibilityShortcut;
+        public Vector2Int DisplayWorkArea
+        {
+            get
+            {
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+                if (TryWorkArea(out var work) && work.right > work.left && work.bottom > work.top)
+                    return new Vector2Int(work.right - work.left, work.bottom - work.top);
+#endif
+                int width = Display.main.systemWidth > 0 ? Display.main.systemWidth : Screen.width;
+                int height = Display.main.systemHeight > 0 ? Display.main.systemHeight : Screen.height;
+                return new Vector2Int(Mathf.Max(1, width), Mathf.Max(1, height));
+            }
+        }
+        public static float StartupChooserScale(Vector2Int workArea)
+        {
+            float availableWidth = Mathf.Max(360f, workArea.x - 32f);
+            float availableHeight = Mathf.Max(420f, workArea.y - 48f);
+            return Mathf.Clamp(Mathf.Min(availableWidth / StartupBodyWidth, availableHeight / StartupBodyHeight), .65f, 1.25f);
+        }
         public bool IsMinimized
         {
             get
@@ -173,8 +196,9 @@ namespace Sakura.Unity
                 if (!GetWindowPlacement(handle, ref placement)) return;
                 startupPlacement = placement; restoreStartup = true;
                 if (!TryWorkArea(out var work)) { restoreStartup = false; return; }
-                int width = Math.Min(620, work.right - work.left);
-                int height = Math.Min(695, work.bottom - work.top);
+                float scale = StartupChooserScale(new Vector2Int(work.right - work.left, work.bottom - work.top));
+                int width = Mathf.RoundToInt(StartupDesignWidth * scale);
+                int height = Mathf.RoundToInt(StartupDesignHeight * scale);
                 int x = work.left + (work.right - work.left - width) / 2;
                 int y = work.top + (work.bottom - work.top - height) / 2;
                 ShowWindow(handle, 9);

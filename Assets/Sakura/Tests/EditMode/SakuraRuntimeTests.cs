@@ -2,6 +2,7 @@ using System.IO;
 using NUnit.Framework;
 using Newtonsoft.Json.Linq;
 using Sakura.Unity;
+using UnityEngine;
 
 namespace Sakura.Unity.Tests
 {
@@ -68,6 +69,35 @@ namespace Sakura.Unity.Tests
             Assert.Throws<System.ArgumentException>(() => SakuraPluginBridge.ValidateMessage(new JObject { ["id"] = "", ["command"] = "vts_state" }));
             Assert.Throws<System.ArgumentException>(() => SakuraPluginBridge.ValidateMessage(new JObject { ["id"] = "1", ["command"] = "bad command" }));
             Assert.Throws<System.ArgumentException>(() => SakuraPluginBridge.ValidateMessage(new JObject { ["id"] = "1", ["command"] = "vts_state", ["args"] = new JArray() }));
+        }
+
+        [Test]
+        public void BackendReconnectUsesBoundedExponentialBackoff()
+        {
+            var backoff = new ReconnectBackoff();
+            Assert.IsTrue(backoff.TryNext(out float first));
+            Assert.AreEqual(2f, first);
+            Assert.IsTrue(backoff.TryNext(out float second));
+            Assert.AreEqual(4f, second);
+            Assert.IsTrue(backoff.TryNext(out float third));
+            Assert.AreEqual(8f, third);
+            Assert.IsFalse(backoff.TryNext(out _));
+            Assert.IsTrue(backoff.Exhausted);
+            Assert.AreEqual(ReconnectBackoff.MaxRetries, backoff.Retries);
+
+            backoff.Reset();
+            Assert.IsFalse(backoff.Exhausted);
+            Assert.AreEqual(0, backoff.Retries);
+            Assert.IsTrue(backoff.TryNext(out first));
+            Assert.AreEqual(2f, first);
+        }
+
+        [Test]
+        public void StartupChooserScaleAdaptsToTheDisplayWorkArea()
+        {
+            Assert.Less(SakuraWindow.StartupChooserScale(new Vector2Int(800, 600)), 1f);
+            Assert.AreEqual(1f, SakuraWindow.StartupChooserScale(new Vector2Int(650, 740)), .0001f);
+            Assert.AreEqual(1.25f, SakuraWindow.StartupChooserScale(new Vector2Int(3840, 2160)), .0001f);
         }
 
         [Test]
