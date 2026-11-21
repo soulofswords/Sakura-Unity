@@ -23,6 +23,9 @@ namespace Sakura.Unity
         private Label captureStatus;
         private VisualElement footer, chatPanel;
         private ScrollView messages;
+        private VisualElement typingIndicator;
+        private VisualElement[] typingDots;
+        private IVisualElementScheduledItem typingAnimation;
         private SakuraBackend backend;
         private SakuraAvatarViewport viewport;
         private SakuraVoice voice;
@@ -108,6 +111,7 @@ namespace Sakura.Unity
             backend.CatalogReceived += ReceiveCatalog;
             backend.StatusChanged += SetStatus;
             backend.ReplyReceived += ReceiveReply;
+            backend.AwaitingReplyChanged += SetTyping;
             backend.ModelImported += ReceiveImportedModel;
             voice = GetComponent<SakuraVoice>() ?? gameObject.AddComponent<SakuraVoice>();
             voice.TranscriptReceived += ReceiveTranscript;
@@ -383,6 +387,7 @@ namespace Sakura.Unity
             clear.Add(new Image { image = Resources.Load<Texture2D>("Sakura/Icons/chat-trash"), pickingMode = PickingMode.Ignore });
             captureStatus = Label(SakuraLocalization.L("studio.chat.captureStopped", "Screen off · Capture stopped"), "capture-status", chat);
             messages = new ScrollView(); messages.AddToClassList("messages"); chat.Add(messages);
+            BuildTypingIndicator();
             var attachmentTray = Element("chat-attachment-tray", chat);
             attachmentTray.style.flexShrink = 0;
             attachmentTray.style.flexDirection = FlexDirection.Row;
@@ -863,7 +868,7 @@ namespace Sakura.Unity
                     backend.Api("/api/clear", "{}", (json, failure) =>
                     {
                         if (failure != null) { SetStatus(failure); confirm.SetEnabled(true); return; }
-                        messages.Clear(); overlay.RemoveFromHierarchy(); ReceiveReply(SakuraLocalization.L("studio.status.memoryCleared", "Memory cleared. What would you like to talk about next?"));
+                        messages.Clear(); BuildTypingIndicator(); overlay.RemoveFromHierarchy(); ReceiveReply(SakuraLocalization.L("studio.status.memoryCleared", "Memory cleared. What would you like to talk about next?"));
                     });
                 });
             };
@@ -1270,7 +1275,7 @@ namespace Sakura.Unity
                     var settings = Newtonsoft.Json.Linq.JObject.Parse(json);
                     ApplyTheme((string)settings["ui_theme"] ?? "system");
                     string savedLanguage = (string)settings["ui_language"];
-                    if (!string.IsNullOrWhiteSpace(savedLanguage))
+                    if (root.Q("startup-chooser") == null && !string.IsNullOrWhiteSpace(savedLanguage))
                     {
                         PlayerPrefs.SetString("sakura.ui.language", SakuraLocalization.LanguageForVoiceLanguage(savedLanguage));
                         SakuraLocalization.SetLanguage(savedLanguage);
@@ -1353,6 +1358,52 @@ namespace Sakura.Unity
             });
         }
         private void ReceiveReply(string text) { Label(text, "message", messages.contentContainer); SetStatus(text); messages.schedule.Execute(() => messages.scrollOffset = new Vector2(0, float.MaxValue)); }
+
+        private void BuildTypingIndicator()
+        {
+            if (messages == null) return;
+            typingAnimation?.Pause(); typingAnimation = null;
+            typingIndicator = Element("typing-indicator", messages.contentContainer);
+            typingIndicator.style.display = DisplayStyle.None;
+            typingIndicator.tooltip = SakuraLocalization.L("studio.chat.typing", "Sakura is typing…");
+            var bubble = Element("typing-bubble", typingIndicator);
+            typingDots = new VisualElement[3];
+            string[] colors = { "typing-dot-cyan", "typing-dot-purple", "typing-dot-pink" };
+            for (int i = 0; i < typingDots.Length; i++)
+            {
+                typingDots[i] = Element("typing-dot", bubble);
+                typingDots[i].AddToClassList(colors[i]);
+            }
+        }
+
+        private void SetTyping(bool active)
+        {
+            if (messages == null) return;
+            if (typingIndicator == null || typingIndicator.parent != messages.contentContainer) BuildTypingIndicator();
+            typingIndicator.style.display = active ? DisplayStyle.Flex : DisplayStyle.None;
+            if (!active)
+            {
+                typingAnimation?.Pause();
+                return;
+            }
+            typingIndicator.BringToFront();
+            if (typingAnimation == null)
+                typingAnimation = typingIndicator.schedule.Execute(AnimateTypingDots).Every(60);
+            else
+                typingAnimation.Resume();
+            messages.schedule.Execute(() => { if (messages != null) messages.scrollOffset = new Vector2(0, float.MaxValue); });
+        }
+
+        private void AnimateTypingDots()
+        {
+            if (typingDots == null) return;
+            for (int i = 0; i < typingDots.Length; i++)
+            {
+                float lift = Mathf.Max(0f, Mathf.Sin(Time.unscaledTime * 4.6f - i * .7f));
+                typingDots[i].style.translate = new Translate(0f, -2.5f * lift);
+                typingDots[i].style.opacity = .35f + .65f * lift;
+            }
+        }
         private void ShowEvidence(JObject reply)
         {
             if (reply == null || messages == null || reply.Value<string>("response_kind") == "conversation") return;
@@ -1449,6 +1500,7 @@ namespace Sakura.Unity
         private void ApplyLanguage(string _)
         {
             foreach (var action in localized.ToArray()) action();
+            if (typingIndicator != null) typingIndicator.tooltip = SakuraLocalization.L("studio.chat.typing", "Sakura is typing…");
             if (heading != null) heading.text = PanelTitle(CurrentPanel);
             if (panelEdition != null) panelEdition.text = CurrentMode == "VTuber" ? "SAKURA STUDIO" : "SAKURA COMPANION";
             if (handsButton != null) handsButton.text = tracking != null && tracking.Hands
@@ -1525,6 +1577,7 @@ namespace Sakura.Unity
             backend.CatalogReceived -= ReceiveCatalog;
             backend.StatusChanged -= SetStatus;
             backend.ReplyReceived -= ReceiveReply;
+            backend.AwaitingReplyChanged -= SetTyping;
             backend.ModelImported -= ReceiveImportedModel;
             backend.ReplyDataReceived -= ApplyAvatarReply;
             if (tracking != null) tracking.PhoneModelRequested -= OpenPhoneModelPicker;

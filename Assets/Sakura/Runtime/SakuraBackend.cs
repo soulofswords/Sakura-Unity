@@ -45,11 +45,13 @@ namespace Sakura.Unity
         public event Action<CharacterEntry[]> CatalogReceived;
         public event Action<string> StatusChanged;
         public event Action<string> ReplyReceived;
+        public event Action<bool> AwaitingReplyChanged;
         public event Action<string> ModelImported;
         public event Action<string> AudioReplyReceived;
         public event Action<Newtonsoft.Json.Linq.JObject> ReplyDataReceived;
         public bool Connected { get; private set; }
         public bool Busy { get; private set; }
+        public bool AwaitingReply { get; private set; }
         public string Mode { get; private set; } = "Companion";
         private int modeRevision;
         private int chatGeneration;
@@ -300,7 +302,7 @@ namespace Sakura.Unity
                     int exitCode = -1;
                     try { exitCode = process.ExitCode; } catch (InvalidOperationException) { }
                     string failure = serverStartupError;
-                    Connected = false; Busy = false; identity = null; agentToken = null;
+                    Connected = false; Busy = false; SetAwaitingReply(false); identity = null; agentToken = null;
                     process.Dispose(); server = null;
                     bool unexpected = everConnected && !shuttingDown;
                     if (unexpected && !recovering) StartCoroutine(RecoverBackend());
@@ -433,7 +435,7 @@ namespace Sakura.Unity
             string text = pendingReply;
             pendingReply = null;
             if (string.IsNullOrWhiteSpace(text)) return;
-            ReplyReceived?.Invoke(text);
+            DeliverReply(text);
             StatusChanged?.Invoke("Ready");
         }
 
@@ -510,6 +512,7 @@ namespace Sakura.Unity
             }
             if (AttachmentBusy) { StatusChanged?.Invoke("Wait for the attachment upload to finish."); return; }
             var attachmentIds = ChatAttachments.ConvertAll(item => (string)item["id"]).ToArray();
+            SetAwaitingReply(true);
             Busy = true;
             StatusChanged?.Invoke("Starting AI for your reply…");
             string mode = Mode; int revision = ++modeRevision;
@@ -597,16 +600,30 @@ namespace Sakura.Unity
             CancelScreenReaction();
             activeChat?.Abort(); activeChat = null;
             pendingReply = null;
+            SetAwaitingReply(false);
             Busy = false;
         }
 
-        private void ChatError(string error) { UnityEngine.Debug.LogWarning("[Sakura] chat failed: " + error); StatusChanged?.Invoke(error); ReplyReceived?.Invoke("I could not reply: " + error); }
+        private void SetAwaitingReply(bool awaiting)
+        {
+            if (AwaitingReply == awaiting) return;
+            AwaitingReply = awaiting;
+            AwaitingReplyChanged?.Invoke(awaiting);
+        }
+
+        private void DeliverReply(string text)
+        {
+            SetAwaitingReply(false);
+            ReplyReceived?.Invoke(text);
+        }
+
+        private void ChatError(string error) { UnityEngine.Debug.LogWarning("[Sakura] chat failed: " + error); StatusChanged?.Invoke(error); DeliverReply("I could not reply: " + error); }
 
         public bool ReceivePhoneReply(string text)
         {
             if (VtuberEdition || Mode != "Companion" || string.IsNullOrWhiteSpace(text) || text.Length > 32768) return false;
             // The phone owns speech playback and the backend already saved this turn.
-            ReplyReceived?.Invoke(text);
+            DeliverReply(text);
             StatusChanged?.Invoke("Phone conversation synced.");
             return true;
         }
@@ -769,7 +786,7 @@ namespace Sakura.Unity
                     ChatAttachments.RemoveAll(item => Array.IndexOf(attachmentIds, (string)item["id"]) >= 0);
                     AttachmentsChanged?.Invoke();
                     if (mode == "Companion") pendingReply = response.reply;
-                    else { ReplyReceived?.Invoke(response.reply); StatusChanged?.Invoke("Ready"); }
+                    else { DeliverReply(response.reply); StatusChanged?.Invoke("Ready"); }
                     ReplyDataReceived?.Invoke(reply);
                     if (mode != "Companion") yield break;
                     Api("/api/tts/speak", JsonUtility.ToJson(new ChatRequest { text = string.IsNullOrWhiteSpace(response.speech_reply) ? response.reply : response.speech_reply }), (json, error) =>
