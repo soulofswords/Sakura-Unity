@@ -103,6 +103,56 @@ namespace Sakura.Unity.Tests
         }
 
         [Test]
+        public void MobileBackendBuildsPairedChatRequestsAndFallsBackSafely()
+        {
+            var preferences = new JObject
+            {
+                ["connection"] = "Desktop",
+                ["backend_host"] = "192.168.1.20:8771",
+                ["backend_token"] = new string('a', 32)
+            };
+            Assert.IsTrue(SakuraMobileBackend.PreferDesktop(preferences));
+            Assert.IsTrue(SakuraMobileBackend.Configured(SakuraMobileBackend.Host(preferences), SakuraMobileBackend.Token(preferences)));
+            Assert.AreEqual(SakuraMobileTransport.DesktopBackend, SakuraMobileBackend.Select(true, true));
+            Assert.AreEqual(SakuraMobileTransport.DirectCloud, SakuraMobileBackend.Select(false, true));
+            Assert.AreEqual(SakuraMobileTransport.DirectCloud, SakuraMobileBackend.Select(true, false));
+
+            Assert.AreEqual("https://192.168.1.20:8771", SakuraMobileBackend.NormalizeHost(" https://192.168.1.20:8771/ "));
+            Assert.AreEqual("https://example.test", SakuraMobileBackend.NormalizeHost("example.test"));
+            Assert.IsNull(SakuraMobileBackend.NormalizeHost("http://example.test"));
+            Assert.IsNull(SakuraMobileBackend.NormalizeHost("https://example.test/chat"));
+            Assert.IsNull(SakuraMobileBackend.NormalizeHost("https://user:pass@example.test"));
+            Assert.AreEqual("https://192.168.1.20:8771/api/chat", SakuraMobileBackend.Endpoint(SakuraMobileBackend.Host(preferences), SakuraMobileBackend.ChatRoute));
+            Assert.AreEqual("https://192.168.1.20:8771/api/unity/chat-history?limit=20", SakuraMobileBackend.HistoryEndpoint(SakuraMobileBackend.Host(preferences), 20));
+
+            var request = SakuraMobileBackend.ChatRequest("  hello Sakura  ");
+            Assert.AreEqual("hello Sakura", (string)request["text"]);
+            Assert.IsTrue((bool)request["defer_audio"]);
+            Assert.IsTrue((bool)request["phone"]);
+
+            Assert.IsTrue(SakuraMobileBackend.CanFallback(true, true, 0));
+            Assert.IsTrue(SakuraMobileBackend.CanFallback(true, true, 401));
+            Assert.IsTrue(SakuraMobileBackend.CanFallback(true, true, 503));
+            Assert.IsFalse(SakuraMobileBackend.CanFallback(true, true, 400));
+            Assert.IsFalse(SakuraMobileBackend.CanFallback(false, true, 0));
+            Assert.IsFalse(SakuraMobileBackend.CanFallback(true, false, 0));
+        }
+
+        [Test]
+        public void MobileBackendHistoryKeepsOnlyTextTurnsInOrder()
+        {
+            var history = SakuraMobileBackend.ParseHistory(
+                "{\"messages\":[{\"role\":\"user\",\"text\":\"Hi\"},{\"role\":\"assistant\",\"text\":\"Hello\"},{\"role\":\"system\",\"text\":\"secret\"},{\"role\":\"user\",\"text\":\"  \"}]}", 20);
+            Assert.AreEqual(2, history.Count);
+            Assert.AreEqual("Hi", (string)history[0]["content"]);
+            Assert.AreEqual("user", (string)history[0]["role"]);
+            Assert.AreEqual("assistant", (string)history[1]["role"]);
+            Assert.IsFalse(history.Any(turn => (string)turn["content"] == "secret"));
+            Assert.AreEqual(0, SakuraMobileBackend.ParseHistory("not json").Count);
+            Assert.AreEqual(2, SakuraMobileBackend.ParseHistory("{\"messages\":[{\"role\":\"user\",\"text\":\"1\"},{\"role\":\"user\",\"text\":\"2\"},{\"role\":\"user\",\"text\":\"3\"}]}", 2).Count);
+        }
+
+        [Test]
         public void LocalizationTablesAreCompleteAndConsistent()
         {
             var tables = new Dictionary<string, HashSet<string>>();
