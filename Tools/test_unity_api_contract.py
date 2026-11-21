@@ -63,7 +63,7 @@ PARAM = re.compile(r"\{[^}]+\}")
 def source_folder():
     candidates = [
         os.environ.get("SAKURA_EDITOR_SOURCE"),
-        r"C:\AI\Sakura Unity Runtime\Sakura",
+        r"F:\AI\assistant\Sakura",
         str(ROOT.parent / "Sakura"),
     ]
     for candidate in candidates:

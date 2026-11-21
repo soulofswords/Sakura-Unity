@@ -39,7 +39,7 @@ namespace Sakura.Unity
 
     public sealed partial class SakuraBackend : MonoBehaviour
     {
-        public static string EditorSourceFolder => Environment.GetEnvironmentVariable("SAKURA_EDITOR_SOURCE") ?? @"C:\AI\Sakura Unity Runtime\Sakura";
+        public static string EditorSourceFolder => Environment.GetEnvironmentVariable("SAKURA_EDITOR_SOURCE") ?? @"F:\AI\assistant\Sakura";
         public string SourceFolder = "";
         public bool VtuberEdition { get; set; }
         public event Action<CharacterEntry[]> CatalogReceived;

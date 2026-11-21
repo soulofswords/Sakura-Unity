@@ -20,7 +20,7 @@ def resolve_python(python=None):
     bundled = Path(__file__).resolve().with_name('SakuraTracking-venv') / 'Scripts' / 'python.exe'
     if bundled.is_file():
         return bundled
-    return Path('C:/AI/SakuraTracking-venv/Scripts/python.exe')
+    return Path('F:/AI/assistant/SakuraTracking-venv/Scripts/python.exe')
 
 
 class TrackingProcess:

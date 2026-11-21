@@ -9,7 +9,7 @@ namespace Sakura.Unity.Editor
 {
     public static class SakuraBuild
     {
-        private static string OutputRoot => Environment.GetEnvironmentVariable("SAKURA_BUILD_OUTPUT") ?? @"C:\AI\unity exe";
+        private static string OutputRoot => Environment.GetEnvironmentVariable("SAKURA_BUILD_OUTPUT") ?? @"F:\AI\assistant\unity exe";
 
         public static void BuildBothWindows()
         {
@@ -117,8 +117,8 @@ namespace Sakura.Unity.Editor
                 foreach(string filename in new[] { "backend_bridge.py", "unity_tracking_api.py", "unity_tracking_worker.py", "unity_wake.py", "vrm_pmx_convert.py", "migrate_library.py", "backup_model_library.py" })
                     File.Copy(Path.Combine("Tools", filename), Path.Combine(tools, filename), true);
                 // CPU face/hand tracking runs in an isolated MediaPipe environment.
-                // Ship it beside the bridge so a clean install does not depend on C:/AI.
-                string trackingVenv = Environment.GetEnvironmentVariable("SAKURA_TRACKING_VENV") ?? @"C:\AI\SakuraTracking-venv";
+                // Ship it beside the bridge so a clean install does not depend on F:/AI.
+                string trackingVenv = Environment.GetEnvironmentVariable("SAKURA_TRACKING_VENV") ?? @"F:\AI\assistant\SakuraTracking-venv";
                 if (Directory.Exists(trackingVenv))
                     CopyDirectory(trackingVenv, Path.Combine(tools, "SakuraTracking-venv"));
                 File.WriteAllText(Path.Combine(destination,"TEST-BUILD.txt"),
