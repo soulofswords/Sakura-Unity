@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using NUnit.Framework;
 using Newtonsoft.Json.Linq;
 using Sakura.Unity;
@@ -98,6 +100,37 @@ namespace Sakura.Unity.Tests
             Assert.Less(SakuraWindow.StartupChooserScale(new Vector2Int(800, 600)), 1f);
             Assert.AreEqual(1f, SakuraWindow.StartupChooserScale(new Vector2Int(650, 740)), .0001f);
             Assert.AreEqual(1.25f, SakuraWindow.StartupChooserScale(new Vector2Int(3840, 2160)), .0001f);
+        }
+
+        [Test]
+        public void LocalizationTablesAreCompleteAndConsistent()
+        {
+            var tables = new Dictionary<string, HashSet<string>>();
+            foreach (string language in SakuraLocalization.SupportedLanguages)
+            {
+                var asset = Resources.Load<TextAsset>("Localization/" + language);
+                Assert.IsNotNull(asset, "Missing localization table: " + language);
+                var json = JObject.Parse(asset.text);
+                var keys = new HashSet<string>();
+                foreach (var property in json.Properties())
+                {
+                    Assert.AreEqual(JTokenType.String, property.Value.Type, language + ": " + property.Name);
+                    Assert.IsFalse(string.IsNullOrWhiteSpace((string)property.Value), language + ": empty value for " + property.Name);
+                    keys.Add(property.Name);
+                }
+                Assert.Greater(keys.Count, 100, language + " localization table is unexpectedly small");
+                tables[language] = keys;
+            }
+
+            CollectionAssert.AreEquivalent(tables["en"], tables["ja"]);
+            CollectionAssert.AreEquivalent(tables["en"], tables["hi"]);
+
+            SakuraLocalization.SetLanguage("en");
+            Assert.AreEqual("Welcome to Sakura", SakuraLocalization.L("startup.title", "fallback"));
+            Assert.AreEqual("fallback", SakuraLocalization.L("missing.key", "fallback"));
+            Assert.AreEqual("ja", SakuraLocalization.LanguageForVoiceLanguage("Japanese"));
+            Assert.AreEqual("hi", SakuraLocalization.LanguageForVoiceLanguage("Hinglish"));
+            Assert.AreEqual("en", SakuraLocalization.LanguageForVoiceLanguage("Spanish"));
         }
 
         [Test]

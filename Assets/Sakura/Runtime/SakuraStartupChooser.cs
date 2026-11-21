@@ -15,16 +15,17 @@ namespace Sakura.Unity
     public sealed class SakuraStartupChooser
     {
         private static readonly string[] ProviderIds = { "auto", "gemini", "openai", "anthropic", "deepseek", "openrouter", "groq", "xai" };
-        private static readonly string[] ProviderLabels = { "Auto-detect key", "Google Gemini", "OpenAI", "Anthropic Claude", "DeepSeek", "OpenRouter", "Groq", "xAI" };
+        private static readonly string[] UiLanguageIds = { "en", "ja", "hi" };
 
         private readonly SakuraStudio studio;
         private readonly SakuraBackend backend;
         private readonly VisualElement overlay, body;
         private readonly Action completed;
         private readonly TextField keyField, modelField;
-        private readonly DropdownField providerField;
+        private readonly DropdownField providerField, languageField;
         private readonly Label keyHint, status;
         private readonly List<Button> cards = new List<Button>();
+        private readonly List<Action> localized = new List<Action>();
         private VisualElement localSetup;
         private DropdownField localCatalog;
         private Label localStatus;
@@ -49,6 +50,7 @@ namespace Sakura.Unity
         private SakuraStartupChooser(SakuraStudio studio, SakuraBackend backend, VisualElement root, Action completed)
         {
             this.studio = studio; this.backend = backend; this.completed = completed;
+            SakuraLocalization.SetLanguage(PlayerPrefs.GetString("sakura.ui.language", SakuraLocalization.Language));
             overlay = new VisualElement { name = "startup-chooser" };
             overlay.AddToClassList("startup-chooser");
             root.Add(overlay);
@@ -77,9 +79,17 @@ namespace Sakura.Unity
             var logo = new Image { image = Resources.Load<Texture2D>("Sakura/CompanionLogo"), pickingMode = PickingMode.Ignore };
             logo.AddToClassList("startup-logo"); body.Add(logo); Place(logo, 32, 14, 22, 22);
             var brand = new Label("SAKURA  /  COMPANION"); brand.AddToClassList("startup-brand"); body.Add(brand); Place(brand, 65, 14, 300, 22);
+            languageField = new DropdownField(UiLanguageChoices(), Math.Max(0, Array.IndexOf(UiLanguageIds, SakuraLocalization.Language))) { name = "startup-language" };
+            languageField.AddToClassList("startup-provider"); body.Add(languageField); Place(languageField, 390, 8, 160, 32);
+            LocalizeTooltip(languageField, "startup.languageTooltip", "Interface language");
+            languageField.RegisterValueChangedCallback(_ =>
+            {
+                int index = Mathf.Clamp(languageField.index, 0, UiLanguageIds.Length - 1);
+                ApplyUiLanguage(UiLanguageIds[index], true);
+            });
             var close = new Button(() => Quit()) { text = "×", name = "startup-close" };
-            close.AddToClassList("startup-close"); close.tooltip = "Close startup chooser";
-            body.Add(close); Place(close, 566, 6, 42, 34);
+            close.AddToClassList("startup-close"); body.Add(close); Place(close, 566, 6, 42, 34);
+            LocalizeTooltip(close, "startup.closeTooltip", "Close startup chooser");
 
             // Smooth cyan-to-purple rule, drawn as thin strips so it stays sharp.
             var line = new VisualElement(); line.AddToClassList("startup-line"); body.Add(line); Place(line, 32, 46, 556, 2);
@@ -90,23 +100,29 @@ namespace Sakura.Unity
                 line.Add(strip);
             }
 
-            var eyebrow = new Label("CHOOSE YOUR EXPERIENCE"); eyebrow.AddToClassList("startup-eyebrow"); body.Add(eyebrow); Place(eyebrow, 32, 59, 500, 23);
-            var title = new Label("Welcome to Sakura"); title.AddToClassList("startup-title"); body.Add(title); Place(title, 30, 86, 555, 48);
-            var subtitle = new Label("One companion. Three ways to connect."); subtitle.AddToClassList("startup-subtitle"); body.Add(subtitle); Place(subtitle, 33, 137, 550, 26);
+            var eyebrow = LocalizedLabel("startup.eyebrow", "CHOOSE YOUR EXPERIENCE", "startup-eyebrow"); body.Add(eyebrow); Place(eyebrow, 32, 59, 500, 23);
+            var title = LocalizedLabel("startup.title", "Welcome to Sakura", "startup-title"); body.Add(title); Place(title, 30, 86, 555, 48);
+            var subtitle = LocalizedLabel("startup.subtitle", "One companion. Three ways to connect.", "startup-subtitle"); body.Add(subtitle); Place(subtitle, 33, 137, 550, 26);
 
-            var keyLabel = new Label("CLOUD API KEY"); keyLabel.AddToClassList("startup-key-label"); body.Add(keyLabel); Place(keyLabel, 32, 183, 230, 22);
-            providerField = new DropdownField(ProviderLabels.ToList(), 0) { name = "startup-provider" };
+            var keyLabel = LocalizedLabel("startup.apiKeyLabel", "CLOUD API KEY", "startup-key-label"); body.Add(keyLabel); Place(keyLabel, 32, 183, 230, 22);
+            providerField = new DropdownField(ProviderLabelsForUi(), 0) { name = "startup-provider" };
             providerField.AddToClassList("startup-provider"); body.Add(providerField); Place(providerField, 320, 174, 268, 34);
+            localized.Add(() =>
+            {
+                int index = Mathf.Clamp(providerField.index, 0, ProviderIds.Length - 1);
+                providerField.choices = ProviderLabelsForUi();
+                providerField.SetValueWithoutNotify(providerField.choices[index]);
+            });
 
             keyField = new TextField { name = "startup-api-key", isPasswordField = true };
             keyField.AddToClassList("startup-input");
-            keyField.textEdition.placeholder = "Paste your API key, or leave blank to use the saved key";
+            LocalizePlaceholder(keyField, "startup.apiKeyPlaceholder", "Paste your API key, or leave blank to use the saved key");
             body.Add(keyField); Place(keyField, 32, 210, 556, 42);
 
-            keyHint = new Label("Blank keeps saved key. Model ID (optional):"); keyHint.AddToClassList("startup-hint"); body.Add(keyHint); Place(keyHint, 33, 258, 350, 28);
+            keyHint = LocalizedLabel("startup.keyHint", "Blank keeps saved key. Model ID (optional):", "startup-hint"); body.Add(keyHint); Place(keyHint, 33, 258, 350, 28);
             modelField = new TextField { name = "startup-model" };
             modelField.AddToClassList("startup-model");
-            modelField.textEdition.placeholder = "Model ID (optional)";
+            LocalizePlaceholder(modelField, "startup.modelPlaceholder", "Model ID (optional)");
             body.Add(modelField); Place(modelField, 393, 255, 195, 30);
 
             status = new Label(); status.AddToClassList("startup-status"); body.Add(status); Place(status, 32, 282, 556, 12);
@@ -115,11 +131,12 @@ namespace Sakura.Unity
             AddMode(body, 1, "Local LLM", "On-device AI companion · Run on this PC", "LOCAL", "startup-local", "#b499ff", () => Choose("local"));
             AddMode(body, 2, "VTuber", "Face + hand tracking · No AI models loaded", "TRACKING", "startup-vtuber", "#f590c4", () => Choose("vtuber"));
 
-            var footer = new Label("This app is currently under development.\nYour feedback is most important."); footer.AddToClassList("startup-footer"); body.Add(footer); Place(footer, 33, 552, 550, 44);
-            var discord = new Button(() => Application.OpenURL("https://discord.gg/kgxeMRFWDw")) { text = "Join my Discord and DM me" };
+            var footer = LocalizedLabel("startup.footer", "This app is currently under development.\nYour feedback is most important.", "startup-footer"); body.Add(footer); Place(footer, 33, 552, 550, 44);
+            var discord = LocalizedButton("startup.discord", "Join my Discord and DM me", () => Application.OpenURL("https://discord.gg/kgxeMRFWDw"));
             discord.AddToClassList("startup-link"); body.Add(discord); Place(discord, 33, 605, 550, 24);
-            var note = new Label("You can change your AI provider later in Settings."); note.AddToClassList("startup-note"); body.Add(note); Place(note, 33, 648, 550, 22);
+            var note = LocalizedLabel("startup.note", "You can change your AI provider later in Settings.", "startup-note"); body.Add(note); Place(note, 33, 648, 550, 22);
 
+            SakuraLocalization.LanguageChanged += ApplyLanguage;
             overlay.RegisterCallback<KeyDownEvent>(evt =>
             {
                 if (evt.keyCode == KeyCode.Escape) Quit();
@@ -136,6 +153,8 @@ namespace Sakura.Unity
                     savedProvider = provider == "ollama" ? settings.Value<string>("last_cloud_provider") ?? "gemini" : provider;
                     savedLocalModel = settings.Value<string>("ollama_model") ?? "";
                     studio.ApplyTheme(settings.Value<string>("ui_theme") ?? "system");
+                    string savedLanguage = settings.Value<string>("ui_language");
+                    if (!string.IsNullOrWhiteSpace(savedLanguage)) ApplyUiLanguage(savedLanguage, false);
                 }
                 catch (Newtonsoft.Json.JsonException) { }
             });
@@ -148,6 +167,7 @@ namespace Sakura.Unity
             card.AddToClassList(index == 0 ? "startup-mode-cloud" : index == 1 ? "startup-mode-local" : "startup-mode-vtuber");
             parent.Add(card); Place(card, 32, 295 + index * 80, 556, 76);
             cards.Add(card);
+            string modeKey = index == 0 ? "cloud" : index == 1 ? "local" : "vtuber";
 
             var iconWrap = new VisualElement(); iconWrap.AddToClassList("startup-mode-icon-wrap"); card.Add(iconWrap);
             var icon = new Image { image = Resources.Load<Texture2D>("Sakura/Icons/" + iconName), pickingMode = PickingMode.Ignore };
@@ -161,10 +181,10 @@ namespace Sakura.Unity
             iconWrap.Add(icon);
 
             var copy = new VisualElement(); copy.AddToClassList("startup-mode-copy"); card.Add(copy);
-            var heading = new Label(title); heading.AddToClassList("startup-mode-title"); copy.Add(heading);
-            var detail = new Label(description); detail.AddToClassList("startup-mode-description"); copy.Add(detail);
+            var heading = LocalizedLabel("startup.mode." + modeKey + ".title", title, "startup-mode-title"); copy.Add(heading);
+            var detail = LocalizedLabel("startup.mode." + modeKey + ".description", description, "startup-mode-description"); copy.Add(detail);
 
-            var tagLabel = new Label(tag); tagLabel.AddToClassList("startup-mode-tag"); card.Add(tagLabel);
+            var tagLabel = LocalizedLabel("startup.mode." + modeKey + ".tag", tag, "startup-mode-tag"); card.Add(tagLabel);
             var arrow = new Label("›"); arrow.AddToClassList("startup-mode-arrow"); card.Add(arrow);
         }
 
@@ -175,6 +195,68 @@ namespace Sakura.Unity
             element.style.width = Length.Percent(width / 618 * 100); element.style.height = height * layoutScale;
             element.style.marginLeft = 0; element.style.marginRight = 0;
             element.style.marginTop = 0; element.style.marginBottom = 0;
+        }
+
+        private static List<string> ProviderLabelsForUi() => new List<string>
+        {
+            SakuraLocalization.L("startup.provider.auto", "Auto-detect key"),
+            "Google Gemini", "OpenAI", "Anthropic Claude", "DeepSeek", "OpenRouter", "Groq", "xAI"
+        };
+
+        private static List<string> UiLanguageChoices() => UiLanguageIds
+            .Select(code => SakuraLocalization.LanguageLabel(code)).ToList();
+
+        private Label LocalizedLabel(string key, string fallback, string css)
+        {
+            var label = new Label(); label.AddToClassList(css);
+            localized.Add(() => label.text = SakuraLocalization.L(key, fallback));
+            label.text = SakuraLocalization.L(key, fallback);
+            return label;
+        }
+
+        private Button LocalizedButton(string key, string fallback, Action action)
+        {
+            var button = new Button(action);
+            localized.Add(() => button.text = SakuraLocalization.L(key, fallback));
+            button.text = SakuraLocalization.L(key, fallback);
+            return button;
+        }
+
+        private void LocalizeTooltip(VisualElement element, string key, string fallback)
+        {
+            localized.Add(() => element.tooltip = SakuraLocalization.L(key, fallback));
+            element.tooltip = SakuraLocalization.L(key, fallback);
+        }
+
+        private void LocalizePlaceholder(TextField field, string key, string fallback)
+        {
+            localized.Add(() => field.textEdition.placeholder = SakuraLocalization.L(key, fallback));
+            field.textEdition.placeholder = SakuraLocalization.L(key, fallback);
+        }
+
+        private void ApplyLanguage(string _)
+        {
+            if (closed) return;
+            foreach (var action in localized.ToArray()) action();
+            int index = Math.Max(0, Array.IndexOf(UiLanguageIds, SakuraLocalization.Language));
+            languageField.choices = UiLanguageChoices();
+            languageField.SetValueWithoutNotify(languageField.choices[index]);
+        }
+
+        private void ApplyUiLanguage(string language, bool persist)
+        {
+            string code = SakuraLocalization.LanguageForVoiceLanguage(language);
+            SakuraLocalization.SetLanguage(code);
+            PlayerPrefs.SetString("sakura.ui.language", code);
+            PlayerPrefs.Save();
+            int index = Math.Max(0, Array.IndexOf(UiLanguageIds, code));
+            if (languageField.index != index)
+            {
+                languageField.choices = UiLanguageChoices();
+                languageField.SetValueWithoutNotify(languageField.choices[index]);
+            }
+            if (persist && !closed)
+                backend.Api("/api/settings", new JObject { ["ui_language"] = code }.ToString(Newtonsoft.Json.Formatting.None), null);
         }
 
         private void Choose(string mode)
@@ -197,23 +279,23 @@ namespace Sakura.Unity
                     provider = DetectProvider(key);
                     if (provider == null)
                     {
-                        Fail("Ambiguous key. Select its provider above.");
+                        Fail(SakuraLocalization.L("startup.error.ambiguousKey", "Ambiguous key. Select its provider above."));
                         return;
                     }
                 }
                 else if (provider == "auto")
                 {
-                    if (savedCloudKey == false) { Fail("Enter an API key to continue."); return; }
+                    if (savedCloudKey == false) { Fail(SakuraLocalization.L("startup.error.enterKey", "Enter an API key to continue.")); return; }
                     provider = savedProvider;
                 }
                 if ((provider == "groq" || provider == "xai" || provider == "openrouter") && model.Length == 0)
                 {
-                    Fail("Enter this provider's model ID on the right.");
+                    Fail(SakuraLocalization.L("startup.error.enterModel", "Enter this provider's model ID on the right."));
                     return;
                 }
             }
 
-            busy = true; SetEnabled(false); status.text = "Starting Sakura…";
+            busy = true; SetEnabled(false); status.text = SakuraLocalization.L("startup.starting", "Starting Sakura…");
             var payload = new JObject();
             if (mode == "vtuber")
             {
@@ -251,7 +333,7 @@ namespace Sakura.Unity
 
         private void CheckLocalModels()
         {
-            status.text = "Checking installed local models…";
+            status.text = SakuraLocalization.L("startup.checkingModels", "Checking installed local models…");
             backend.Api("/api/ollama/models", new JObject { ["folder"] = "" }.ToString(Newtonsoft.Json.Formatting.None), (json, error) =>
             {
                 if (closed || busy) return;
@@ -286,17 +368,23 @@ namespace Sakura.Unity
             if (localSetup != null) return;
             localSetup = new VisualElement(); localSetup.AddToClassList("startup-local-setup");
             body.Add(localSetup); Place(localSetup, 18, 174, 582, 370);
-            var heading = new Label("Set up local AI"); heading.AddToClassList("startup-local-title"); localSetup.Add(heading);
-            var copy = new Label("Local AI downloads an optional runtime and a vision model into your Sakura folder. Nothing is downloaded until you choose Download. Existing models and settings are kept."); copy.AddToClassList("startup-local-copy"); localSetup.Add(copy);
-            localCatalog = new DropdownField(new List<string> { "Reading local model catalog…" }, 0); localSetup.Add(localCatalog);
-            localStatus = new Label("Nothing is downloaded until you select Download."); localStatus.AddToClassList("startup-local-status"); localSetup.Add(localStatus);
+            var heading = LocalizedLabel("startup.local.title", "Set up local AI", "startup-local-title"); localSetup.Add(heading);
+            var copy = LocalizedLabel("startup.local.copy", "Local AI downloads an optional runtime and a vision model into your Sakura folder. Nothing is downloaded until you choose Download. Existing models and settings are kept.", "startup-local-copy"); localSetup.Add(copy);
+            localCatalog = new DropdownField(new List<string> { SakuraLocalization.L("startup.local.readingCatalog", "Reading local model catalog…") }, 0); localSetup.Add(localCatalog);
+            localized.Add(() =>
+            {
+                if (localCatalog == null || localModels.Count > 0) return;
+                localCatalog.choices = new List<string> { SakuraLocalization.L("startup.local.readingCatalog", "Reading local model catalog…") };
+                localCatalog.SetValueWithoutNotify(localCatalog.choices[0]);
+            });
+            localStatus = new Label(SakuraLocalization.L("startup.local.nothingDownloaded", "Nothing is downloaded until you select Download.")); localStatus.AddToClassList("startup-local-status"); localSetup.Add(localStatus);
             var actions = new VisualElement(); actions.AddToClassList("startup-local-actions"); localSetup.Add(actions);
-            localDownload = new Button(DownloadLocal) { text = "Download and use local AI" }; localDownload.SetEnabled(false); actions.Add(localDownload);
-            actions.Add(new Button(CancelLocalSetup) { text = "Cancel" });
+            localDownload = LocalizedButton("startup.local.download", "Download and use local AI", DownloadLocal); localDownload.SetEnabled(false); actions.Add(localDownload);
+            actions.Add(LocalizedButton("startup.local.cancel", "Cancel", CancelLocalSetup));
             backend.Api("/api/ollama/manager", null, (json, error) =>
             {
                 if (localSetup == null) return;
-                if (error != null) { localStatus.text = "The local model catalog is unavailable: " + error; return; }
+                if (error != null) { localStatus.text = SakuraLocalization.L("startup.local.catalogUnavailable", "The local model catalog is unavailable.") + " " + error; return; }
                 try
                 {
                     var rows = JObject.Parse(json)["catalog"] as JArray ?? new JArray();
@@ -306,11 +394,11 @@ namespace Sakura.Unity
                         string model = row.Value<string>("model"); if (string.IsNullOrEmpty(model)) continue;
                         localModels.Add(row); labels.Add((row.Value<string>("name") ?? model) + " · " + (row.Value<string>("download") ?? "download"));
                     }
-                    localCatalog.choices = labels.Count == 0 ? new List<string> { "No local catalog models" } : labels;
+                    localCatalog.choices = labels.Count == 0 ? new List<string> { SakuraLocalization.L("startup.noCatalogModels", "No local catalog models") } : labels;
                     localCatalog.SetValueWithoutNotify(localCatalog.choices[0]); localDownload.SetEnabled(localModels.Count > 0);
-                    localStatus.text = localModels.Count == 0 ? "No downloadable models were returned. You can add one later in Settings." : "Recommended: choose a vision model that fits your GPU memory.";
+                    localStatus.text = localModels.Count == 0 ? SakuraLocalization.L("startup.local.noModels", "No downloadable models were returned. You can add one later in Settings.") : SakuraLocalization.L("startup.local.recommended", "Recommended: choose a vision model that fits your GPU memory.");
                 }
-                catch (Newtonsoft.Json.JsonException) { localStatus.text = "The local model catalog returned an unreadable response."; }
+                catch (Newtonsoft.Json.JsonException) { localStatus.text = SakuraLocalization.L("startup.local.unreadable", "The local model catalog returned an unreadable response."); }
             });
         }
 
@@ -320,11 +408,11 @@ namespace Sakura.Unity
             int index = Mathf.Clamp(localCatalog.index, 0, localModels.Count - 1);
             string model = localModels[index].Value<string>("model");
             if (string.IsNullOrEmpty(model)) return;
-            localDownload.SetEnabled(false); localCatalog.SetEnabled(false); localStatus.text = "Starting download…";
+            localDownload.SetEnabled(false); localCatalog.SetEnabled(false); localStatus.text = SakuraLocalization.L("startup.local.starting", "Starting download…");
             backend.Api("/api/ollama/manager/download", new JObject { ["model"] = model, ["folder"] = "" }.ToString(Newtonsoft.Json.Formatting.None), (_, error) =>
             {
                 if (localSetup == null) return;
-                if (error != null) { localStatus.text = "Download could not start: " + error; localDownload.SetEnabled(true); localCatalog.SetEnabled(true); return; }
+                if (error != null) { localStatus.text = SakuraLocalization.L("startup.local.downloadStatusUnavailable", "Download status is unavailable.") + " " + error; localDownload.SetEnabled(true); localCatalog.SetEnabled(true); return; }
                 localPoll?.Pause(); localPoll = localSetup.schedule.Execute(() => PollLocal(model)).Every(1000); localPoll.ExecuteLater(500);
             });
         }
@@ -334,12 +422,12 @@ namespace Sakura.Unity
             backend.Api("/api/ollama/manager", null, (json, error) =>
             {
                 if (localSetup == null) return;
-                if (error != null) { localStatus.text = "Download status is unavailable: " + error; return; }
+                if (error != null) { localStatus.text = SakuraLocalization.L("startup.local.downloadStatusUnavailable", "Download status is unavailable.") + " " + error; return; }
                 try
                 {
                     var job = JObject.Parse(json)["job"] as JObject;
                     if (job == null) return;
-                    string message = job.Value<string>("message") ?? "Downloading…";
+                    string message = job.Value<string>("message") ?? SakuraLocalization.L("startup.local.downloading", "Downloading…");
                     localStatus.text = message;
                     if (job.Value<bool?>("running") == false)
                     {
@@ -350,13 +438,13 @@ namespace Sakura.Unity
                             backend.Api("/api/settings", new JObject { ["ollama_model"] = model }.ToString(Newtonsoft.Json.Formatting.None), (_, saveError) =>
                             {
                                 if (localSetup == null) return;
-                                if (saveError != null) { localStatus.text = "The model downloaded, but could not be selected: " + saveError; localDownload.SetEnabled(true); localCatalog.SetEnabled(true); return; }
+                                if (saveError != null) { localStatus.text = SakuraLocalization.L("startup.local.downloadedButNotSelected", "The model downloaded, but could not be selected.") + " " + saveError; localDownload.SetEnabled(true); localCatalog.SetEnabled(true); return; }
                                 localReady = true; localSetup.RemoveFromHierarchy(); localSetup = null; StartMode("local");
                             });
                         }
                     }
                 }
-                catch (Newtonsoft.Json.JsonException) { localStatus.text = "Download status returned an unreadable response."; }
+                catch (Newtonsoft.Json.JsonException) { localStatus.text = SakuraLocalization.L("startup.downloadStatusUnreadable", "Download status returned an unreadable response."); }
             });
         }
 
@@ -394,6 +482,7 @@ namespace Sakura.Unity
         {
             if (closed) return;
             closed = true; localPoll?.Pause();
+            SakuraLocalization.LanguageChanged -= ApplyLanguage;
             overlay.RemoveFromHierarchy();
             studio.GetComponent<SakuraWindow>()?.SetStartupChooser(false);
         }
