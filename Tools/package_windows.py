@@ -111,6 +111,22 @@ def load_builder(source):
     return builder
 
 
+def tkinter_runtime_files(python_home):
+    """Native file dialogs need Tk, and some Tcl builds also need zlib at load time."""
+    files = []
+    for name in ('_tkinter.pyd', 'tcl86t.dll', 'tk86t.dll'):
+        file = python_home/'DLLs'/name
+        if not file.is_file():
+            raise FileNotFoundError('Install Python with Tcl/Tk before packaging native dialogs: ' + name)
+        files.append((file, 'Sakura/runtime/' + name))
+    # The embeddable runtime ships no zlib1.dll. Some Tcl builds import it
+    # directly, so copy it when the packaging Python has one alongside Tk.
+    zlib = python_home/'DLLs'/'zlib1.dll'
+    if zlib.is_file():
+        files.append((zlib, 'Sakura/runtime/zlib1.dll'))
+    return files
+
+
 def records(source, player, builder):
     yield from builder.app_files()
     yield from builder.editor_files(source/'tools/pmx-editor')
@@ -137,11 +153,7 @@ def records(source, player, builder):
         yield file, 'Sakura/runtime/Lib/site-packages/' + relative.as_posix()
     # The embeddable Python distribution omits Tk; native import dialogs use it.
     python_home = Path(sys.base_prefix)
-    for name in ('_tkinter.pyd', 'tcl86t.dll', 'tk86t.dll'):
-        file = python_home/'DLLs'/name
-        if not file.is_file():
-            raise FileNotFoundError('Install Python with Tcl/Tk before packaging native dialogs: ' + name)
-        yield file, 'Sakura/runtime/' + name
+    yield from tkinter_runtime_files(python_home)
     for folder, destination in ((python_home/'Lib/tkinter', 'Sakura/runtime/Lib/site-packages/tkinter'), (python_home/'tcl', 'Sakura/runtime/tcl')):
         for file in folder.rglob('*'):
             if file.is_file() and '__pycache__' not in file.parts:

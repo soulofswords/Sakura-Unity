@@ -6,10 +6,20 @@ import types
 import unittest
 from unittest.mock import patch
 import zipfile
-from package_windows import cleanup_stale, safe_target, stage
+from package_windows import cleanup_stale, safe_target, stage, tkinter_runtime_files
 
 
 class PackageTests(unittest.TestCase):
+    def test_tkinter_runtime_includes_zlib_when_tcl_needs_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dlls = root/'DLLs'; dlls.mkdir()
+            for name in ('_tkinter.pyd', 'tcl86t.dll', 'tk86t.dll', 'zlib1.dll'):
+                (dlls/name).write_bytes(b'fixture')
+            destinations = {destination for _, destination in tkinter_runtime_files(root)}
+            self.assertIn('Sakura/runtime/zlib1.dll', destinations)
+            self.assertEqual(len(destinations), 4)
+
     @unittest.skipUnless(os.name == 'nt', 'Windows uses case-insensitive package paths')
     def test_cleanup_keeps_files_present_under_new_capitalization(self):
         with tempfile.TemporaryDirectory() as directory:
