@@ -347,7 +347,6 @@ namespace Sakura.Unity
                             status.text = SakuraLocalization.L("settings.voice.waitReply", "Wait for the current reply to finish before changing voice or language."); return;
                         }
                         if (currentVoice != null && voiceLanguages.TryGetValue(currentVoice, out string selectedLanguage) && selectedLanguage == evt.newValue) return;
-                        SyncUiLanguage(evt.newValue);
                         string preferred = rememberedVoices.TryGetValue(evt.newValue, out string remembered) ? remembered : null;
                         int choice = preferred == null ? -1 : ids.IndexOf(preferred);
                         if (choice < 0)
@@ -358,7 +357,11 @@ namespace Sakura.Unity
                             choice = target == null ? -1 : ids.IndexOf((string)target["id"]);
                         }
                         if (choice >= 0) { voices.index = choice; status.text = evt.newValue + " " + SakuraLocalization.L("settings.voice.voiceSelected", "voice selected. Save settings to apply."); }
-                        else { status.text = SakuraLocalization.L("settings.voice.noVoiceFor", "No available voice was found for") + " " + evt.newValue + "."; }
+                        else
+                        {
+                            language.SetValueWithoutNotify(currentVoice != null && voiceLanguages.TryGetValue(currentVoice, out string previousLanguage) ? previousLanguage : "English");
+                            status.text = SakuraLocalization.L("settings.voice.noVoiceFor", "No available voice was found for") + " " + evt.newValue + ".";
+                        }
                     });
                     RenderVoiceLibrary(libraryContents, options, voices, ids);
                 });

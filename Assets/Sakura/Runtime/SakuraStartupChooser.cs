@@ -32,7 +32,7 @@ namespace Sakura.Unity
         private Button localDownload;
         private IVisualElementScheduledItem localPoll;
         private readonly List<JObject> localModels = new List<JObject>();
-        private bool busy, closed, localReady;
+        private bool busy, closed, localReady, languageSelected;
         private float layoutScale = 1f;
         private bool? savedCloudKey;
         private string savedProvider = "gemini";
@@ -85,7 +85,7 @@ namespace Sakura.Unity
             languageField.RegisterValueChangedCallback(_ =>
             {
                 int index = Mathf.Clamp(languageField.index, 0, UiLanguageIds.Length - 1);
-                ApplyUiLanguage(UiLanguageIds[index], true);
+                SelectLanguage(UiLanguageIds[index]);
             });
             var close = new Button(() => Quit()) { text = "×", name = "startup-close" };
             close.AddToClassList("startup-close"); body.Add(close); Place(close, 566, 6, 42, 34);
@@ -154,7 +154,7 @@ namespace Sakura.Unity
                     savedLocalModel = settings.Value<string>("ollama_model") ?? "";
                     studio.ApplyTheme(settings.Value<string>("ui_theme") ?? "system");
                     string savedLanguage = settings.Value<string>("ui_language");
-                    if (!string.IsNullOrWhiteSpace(savedLanguage)) ApplyUiLanguage(savedLanguage, false);
+                    if (!languageSelected && !string.IsNullOrWhiteSpace(savedLanguage)) ApplyUiLanguage(savedLanguage);
                 }
                 catch (Newtonsoft.Json.JsonException) { }
             });
@@ -243,7 +243,7 @@ namespace Sakura.Unity
             languageField.SetValueWithoutNotify(languageField.choices[index]);
         }
 
-        private void ApplyUiLanguage(string language, bool persist)
+        private void ApplyUiLanguage(string language)
         {
             string code = SakuraLocalization.LanguageForVoiceLanguage(language);
             SakuraLocalization.SetLanguage(code);
@@ -255,8 +255,74 @@ namespace Sakura.Unity
                 languageField.choices = UiLanguageChoices();
                 languageField.SetValueWithoutNotify(languageField.choices[index]);
             }
-            if (persist && !closed)
-                backend.Api("/api/settings", new JObject { ["ui_language"] = code }.ToString(Newtonsoft.Json.Formatting.None), null);
+        }
+
+        public static string VoiceForLanguage(JArray voices, string currentVoice, string code)
+        {
+            if (voices == null || !UiLanguageIds.Contains(code)) return null;
+            var candidates = voices.OfType<JObject>().Where(voice =>
+            {
+                string language = voice.Value<string>("language")?.Trim().ToLowerInvariant();
+                return !string.IsNullOrWhiteSpace(voice.Value<string>("id")) &&
+                    (code == "en" ? language == "english" || language == "en" || language?.StartsWith("en-", StringComparison.Ordinal) == true
+                                  : SakuraLocalization.LanguageForVoiceLanguage(language) == code);
+            }).ToArray();
+            var current = candidates.FirstOrDefault(voice => voice.Value<string>("id") == currentVoice);
+            var preferred = code == "hi"
+                ? candidates.FirstOrDefault(voice => string.Equals(voice.Value<string>("language"), "Hindi", StringComparison.OrdinalIgnoreCase))
+                : null;
+            return (current ?? preferred ?? candidates.FirstOrDefault())?.Value<string>("id");
+        }
+
+        private void SelectLanguage(string code)
+        {
+            if (busy || closed) return;
+            languageSelected = true;
+            busy = true;
+            SetEnabled(false);
+            string previous = SakuraLocalization.Language;
+            SakuraLocalization.SetLanguage(code);
+            status.text = "";
+
+            void Finish(string message)
+            {
+                if (closed) return;
+                if (message == null) ApplyUiLanguage(code);
+                else
+                {
+                    SakuraLocalization.SetLanguage(previous);
+                    status.text = SakuraLocalization.L("startup.error.language", "Could not change the voice and reply language.") + " " + message;
+                }
+                busy = false;
+                SetEnabled(true);
+            }
+
+            backend.Api("/api/voices", null, (json, error) =>
+            {
+                if (closed) return;
+                if (error != null) { Finish(error); return; }
+                try
+                {
+                    var catalog = JObject.Parse(json);
+                    string current = (string)catalog["current"]?["selected_voice"];
+                    var voices = new JArray((catalog["presets"] as JArray ?? new JArray()).Concat(catalog["rvc_models"] as JArray ?? new JArray()));
+                    string voice = VoiceForLanguage(voices, current, code);
+                    if (voice == null) { Finish(""); return; }
+                    var settings = new JObject { ["ui_language"] = code };
+                    if (voice != current)
+                    {
+                        settings["selected_voice"] = voice;
+                        var preset = voices.OfType<JObject>().First(item => item.Value<string>("id") == voice);
+                        if (preset["pth"] != null)
+                        {
+                            settings["rvc_model"] = (string)preset["pth"];
+                            settings["rvc_index"] = (string)preset["index"] ?? "";
+                        }
+                    }
+                    backend.Api("/api/settings", settings.ToString(Newtonsoft.Json.Formatting.None), (_, saveError) => Finish(saveError));
+                }
+                catch (Newtonsoft.Json.JsonException) { Finish(""); }
+            });
         }
 
         private void Choose(string mode)
@@ -475,7 +541,7 @@ namespace Sakura.Unity
         private void SetEnabled(bool value)
         {
             foreach (var card in cards) card.SetEnabled(value);
-            keyField.SetEnabled(value); modelField.SetEnabled(value); providerField.SetEnabled(value);
+            keyField.SetEnabled(value); modelField.SetEnabled(value); providerField.SetEnabled(value); languageField.SetEnabled(value);
         }
 
         private void Close()

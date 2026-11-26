@@ -160,7 +160,7 @@ namespace Sakura.Unity.Tests
             {
                 var asset = Resources.Load<TextAsset>("Localization/" + language);
                 Assert.IsNotNull(asset, "Missing localization table: " + language);
-                var json = JObject.Parse(asset.text);
+                var json = JObject.Parse(asset.text, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
                 var keys = new HashSet<string>();
                 foreach (var property in json.Properties())
                 {
@@ -181,6 +181,45 @@ namespace Sakura.Unity.Tests
             Assert.AreEqual("ja", SakuraLocalization.LanguageForVoiceLanguage("Japanese"));
             Assert.AreEqual("hi", SakuraLocalization.LanguageForVoiceLanguage("Hinglish"));
             Assert.AreEqual("en", SakuraLocalization.LanguageForVoiceLanguage("Spanish"));
+        }
+
+        [Test]
+        public void StartupLanguageChoosesACompatibleReplyVoice()
+        {
+            var voices = JArray.Parse(@"[
+                {""id"":""english"", ""language"":""English""},
+                {""id"":""mixed"", ""language"":""Hinglish""},
+                {""id"":""hindi"", ""language"":""Hindi""},
+                {""id"":""japanese"", ""language"":""Japanese""}
+            ]");
+            string Voice(string current, string code) => SakuraStartupChooser.VoiceForLanguage(voices, current, code);
+            Assert.AreEqual("mixed", Voice("mixed", "hi"));
+            Assert.AreEqual("hindi", Voice("english", "hi"));
+            Assert.AreEqual("japanese", Voice("english", "ja"));
+            Assert.IsNull(SakuraStartupChooser.VoiceForLanguage(new JArray(voices[0]), "english", "ja"));
+        }
+
+        [Test]
+        public void ChangingVoiceLanguageNotifiesTheUi()
+        {
+            string previous = SakuraLocalization.Language;
+            var changes = new List<string>();
+            try
+            {
+                SakuraLocalization.SetLanguage("en");
+                SakuraLocalization.LanguageChanged += changes.Add;
+                SakuraLocalization.SetLanguageFromVoiceLanguage("Japanese");
+                Assert.AreEqual(SakuraLocalization.Table("ja")["startup.title"], SakuraLocalization.L("startup.title"));
+                SakuraLocalization.SetLanguageFromVoiceLanguage("Hinglish");
+                SakuraLocalization.SetLanguageFromVoiceLanguage("Hindi");
+                Assert.AreEqual(SakuraLocalization.Table("hi")["startup.title"], SakuraLocalization.L("startup.title"));
+                CollectionAssert.AreEqual(new[] { "ja", "hi" }, changes);
+            }
+            finally
+            {
+                SakuraLocalization.LanguageChanged -= changes.Add;
+                SakuraLocalization.SetLanguage(previous);
+            }
         }
 
         [Test]
