@@ -12,8 +12,8 @@ namespace Sakura.Unity.Editor
     [InitializeOnLoad]
     public static class SakuraParitySweep
     {
-        const string Request = @"C:\AI\Unity-Verification\run-parity-sweep.request";
-        const string Result = @"C:\AI\Unity-Verification\parity-sweep.json";
+        const string Request = @"G:\AI assistant sakura\Unity-Verification\run-parity-sweep.request";
+        const string Result = @"G:\AI assistant sakura\Unity-Verification\parity-sweep.json";
         static bool running;
         static bool browserOnly;
         static bool voiceOnly;

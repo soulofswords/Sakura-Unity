@@ -58,7 +58,7 @@ namespace Sakura.Unity.Editor
                     pixels.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0); pixels.Apply();
                     int visible = 0;
                     foreach (var color in pixels.GetPixels32()) if (color.r > 80 || color.g > 80 || color.b > 80) visible++;
-                    File.WriteAllBytes(@"C:\AI\Unity-Verification\browser-native-texture.png", pixels.EncodeToPNG());
+                    File.WriteAllBytes(@"G:\AI assistant sakura\Unity-Verification\browser-native-texture.png", pixels.EncodeToPNG());
                     if (visible < texture.width * texture.height / 4) throw new Exception("Browser texture is mostly blank despite successful DOM operations.");
                 }
                 finally { RenderTexture.active = previous; RenderTexture.ReleaseTemporary(target); UnityEngine.Object.Destroy(pixels); }
@@ -84,7 +84,7 @@ namespace Sakura.Unity.Editor
                 deadline = DateTime.UtcNow.AddSeconds(5);
                 while (message == null && DateTime.UtcNow < deadline) await Task.Delay(100);
                 if (message == null || !message.Contains("typed:a")) throw new Exception("Typing did not update the embedded page input.");
-                await SakuraSetup.CaptureReference(@"C:\AI\Unity-Verification\browser-live.png");
+                await SakuraSetup.CaptureReference(@"G:\AI assistant sakura\Unity-Verification\browser-live.png");
             }
             finally
             {

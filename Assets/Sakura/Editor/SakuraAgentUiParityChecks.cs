@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using Newtonsoft.Json.Linq;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -10,6 +11,7 @@ namespace Sakura.Unity.Editor
     {
         public static void ValidateRequests()
         {
+            ValidateWorkflowPacks();
             if (!SakuraAgentPanel.ValidPageUrl("http://localhost:4173/") || !SakuraAgentPanel.ValidPageUrl("https://example.org/"))
                 throw new Exception("Task webpage links were rejected.");
             foreach (string value in new[] { "javascript:alert(1)", "file:///C:/private", "https://user:password@example.org/", new string('x', 2049) })
@@ -19,8 +21,10 @@ namespace Sakura.Unity.Editor
                 if (extract.Invoke(null, new object[] { value }) != null) throw new Exception("Malformed tool output became a clickable URL.");
             foreach (bool automatic in new[] { false, true })
             {
-                var request = SakuraAgentPanel.BuildTaskRequest("Draft a report", @"C:\Workspace", automatic);
-                if (request["approval_mode"] != null) throw new Exception("Native tasks pin their approval policy and ignore later global policy changes.");
+                string policy = automatic ? "balanced" : "ask";
+                var request = SakuraAgentPanel.BuildTaskRequest("Draft a report", @"C:\Workspace", automatic, policy, "docker_only");
+                if ((string)request["approval_mode"] != policy || (string)request["shell_scope"] != "docker_only")
+                    throw new Exception("Native tasks must pin their approval policy and shell scope.");
                 if ((string)request["goal"] != "Draft a report" || (string)request["workspace"] != @"C:\Workspace" || (bool)request["auto_continue"] != automatic)
                     throw new Exception("Native task request lost its goal, workspace or continuation setting.");
             }
@@ -37,6 +41,29 @@ namespace Sakura.Unity.Editor
             catch (ArgumentException) { refused = true; }
             if (!refused) throw new Exception("Runtime installation accepted an unsupported automatic accelerator.");
             Debug.Log("PASS: native task requests inherit global approval policy and runtime requests use supported accelerators.");
+        }
+
+        public static void ValidateWorkflowPacks()
+        {
+            var workflow = JObject.Parse(@"{""name"":""weekly-review"",""instructions"":""Summarize the last week.\nKeep the source links."",""required_tools"":[""files.read""],""dependencies"":[""source-research""],""source"":""private-label"",""approval"":true}");
+            string text = SakuraWorkflowPack.Export(new[] { workflow });
+            var imported = (JObject)SakuraWorkflowPack.Parse(text).Single();
+            if (imported["approval"] != null || imported["source"] != null || imported.Value<string>("instructions") != "Summarize the last week.\nKeep the source links.")
+                throw new Exception("The pack did not preserve the procedure or included private metadata.");
+            string markdown = SakuraWorkflowPack.Markdown(imported);
+            if (markdown != "---\nname: weekly-review\nrequired_tools: [\"files.read\"]\ndependencies: [\"source-research\"]\n---\nSummarize the last week.\nKeep the source links.")
+                throw new Exception("The pack did not preserve the tool and dependency list in the skill import request.");
+            foreach (string invalid in new[]
+            {
+                @"{""version"":2,""workflows"":[]}",
+                @"{""version"":1,""workflows"":[{""name"":""weekly-review"",""instructions"":""Summarize the last week.""},{""name"":""weekly-review"",""instructions"":""Summarize the last week.""}]}",
+                @"{""version"":1,""workflows"":[{""name"":""weekly-review"",""instructions"":""Summarize the last week."",""dependencies"":[{}]}]}"
+            })
+            {
+                try { SakuraWorkflowPack.Parse(invalid); }
+                catch (ArgumentException) { continue; }
+                throw new Exception("The pack accepted an invalid version, duplicate workflow, or invalid dependency.");
+            }
         }
 
         public static async Task VerifyShell()
@@ -73,6 +100,8 @@ namespace Sakura.Unity.Editor
                 if (goal.value != "Unsent UI verification draft") throw new Exception("Changing Agent pages erased the unsent draft.");
                 if (page.text == "Task history" && (owner.Q("agent-history-query") == null || owner.Q("agent-history-search") == null))
                     throw new Exception("Session history lacks its search controls.");
+                if (page.text == "Skills" && (owner.Q("agent-workflow-pack-copy") == null || owner.Q("agent-workflow-pack-preview") == null))
+                    throw new Exception("Skills lacks workflow pack export and preview controls.");
             }
             Submit(pages[0]);
             await Task.Delay(150);
@@ -81,7 +110,7 @@ namespace Sakura.Unity.Editor
                 throw new Exception("Agent composer is clipped or collapsed: composer=" + composer.worldBound + "; workspace=" + owner.worldBound + "; root=" + root.worldBound);
             if (owner.worldBound.xMin < root.worldBound.width * .20f) throw new Exception("Agent workspace covers the reserved avatar area.");
             goal.value = "";
-            await SakuraSetup.CaptureReference(@"C:\AI\Unity-Verification\pc-agent-parity.png");
+            await SakuraSetup.CaptureReference(@"G:\AI assistant sakura\Unity-Verification\pc-agent-parity.png");
             await VerifyAppearance(studio, root, owner);
             Debug.Log("PASS: Agent navigation order, independent sidebar, collapsed task settings, draft preservation, management-page visibility and reserved avatar area. No tasks or tool actions were executed.");
         }
@@ -94,7 +123,7 @@ namespace Sakura.Unity.Editor
                 studio.ApplyTheme("dark"); await Task.Delay(150);
                 ColorUtility.TryParseHtmlString("#1c1423", out var dark);
                 if (!SameColor(owner.resolvedStyle.backgroundColor, dark)) throw new Exception("Agent dark palette differs from the final blossom stylesheet.");
-                await SakuraSetup.CaptureReference(@"C:\AI\Unity-Verification\pc-agent-parity.png");
+                await SakuraSetup.CaptureReference(@"G:\AI assistant sakura\Unity-Verification\pc-agent-parity.png");
                 studio.ApplyTheme("light"); await Task.Delay(150);
                 ColorUtility.TryParseHtmlString("#f9f0f5", out var light);
                 if (!SameColor(owner.resolvedStyle.backgroundColor, light)) throw new Exception("Agent light palette differs from the final blossom stylesheet.");
@@ -105,7 +134,7 @@ namespace Sakura.Unity.Editor
                 var textSize = label.MeasureTextSize(provider.value, label.contentRect.width, VisualElement.MeasureMode.AtMost, 0, VisualElement.MeasureMode.Undefined);
                 if (textSize.y > label.contentRect.height + 1 || label.worldBound.xMax > provider.worldBound.xMax + 1)
                     throw new Exception("Agent planning-model label is clipped.");
-                await SakuraSetup.CaptureReference(@"C:\AI\Unity-Verification\pc-agent-parity-light.png");
+                await SakuraSetup.CaptureReference(@"G:\AI assistant sakura\Unity-Verification\pc-agent-parity-light.png");
             }
             finally { studio.ApplyTheme(wasLight ? "light" : "dark"); }
         }

@@ -68,11 +68,11 @@ namespace Sakura.Unity.Editor
             catch (ArgumentException) { rejectedTraversal = true; }
             if (!rejectedTraversal) throw new InvalidOperationException("Model path traversal was accepted");
             var viewport = UnityEngine.Object.FindFirstObjectByType<SakuraAvatarViewport>();
-            Directory.CreateDirectory(@"C:\AI\Unity-Verification");
-            File.WriteAllText(@"C:\AI\Unity-Verification\studio-check.json",
+            Directory.CreateDirectory(@"G:\AI assistant sakura\Unity-Verification");
+            File.WriteAllText(@"G:\AI assistant sakura\Unity-Verification\studio-check.json",
                 "{\"unity\":\"" + Application.unityVersion + "\",\"navigation\":true,\"pathTraversalRejected\":true,\"catalogCount\":" + studio.CharacterCount + ",\"avatarRendering\":" + (viewport != null && viewport.HasAvatar ? "true" : "false") + "}");
-            ScreenCapture.CaptureScreenshot(@"C:\AI\Unity-Verification\studio.png");
-            UnityEngine.Debug.Log("Sakura Studio navigation verified. Report saved to C:/AI/Unity-Verification.");
+            ScreenCapture.CaptureScreenshot(@"G:\AI assistant sakura\Unity-Verification\studio.png");
+            UnityEngine.Debug.Log("Sakura Studio navigation verified. Report saved to G:/AI assistant sakura/Unity-Verification.");
         }
 
         public static void VerifyReferenceTypography()
@@ -171,7 +171,7 @@ namespace Sakura.Unity.Editor
                 studio.SwitchMode("Agent");
                 SendStageClick(stage, 2);
                 if (studio.ControlsHidden) throw new InvalidOperationException("Agent controls were hidden.");
-                File.WriteAllText(@"C:\AI\Unity-Verification\double-click-check.json",
+                File.WriteAllText(@"G:\AI assistant sakura\Unity-Verification\double-click-check.json",
                     "{\"companionChatRetained\":true,\"vtuberAvatarOnly\":true,\"backgroundAndAvatarToggle\":true,\"restoreControls\":true,\"singleClickUnchanged\":true,\"closedPanelPreserved\":true,\"agentUnaffected\":true}");
             }
             finally

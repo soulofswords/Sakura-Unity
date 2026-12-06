@@ -49,7 +49,7 @@ half4 MToonFragment(const FragmentInput fragmentInput) : SV_Target
     #if defined(MTOON_URP) && defined(_ADDITIONAL_LIGHTS) && !defined(MTOON_PASS_OUTLINE)
     uint pixelLightCount = GetAdditionalLightsCount();
 
-    #if defined(USE_FORWARD_PLUS)
+    #if USE_CLUSTER_LIGHT_LOOP
     InputData inputData = (InputData)0;
     inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(input.pos);
     inputData.positionWS = input.positionWS;

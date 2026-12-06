@@ -82,7 +82,7 @@ namespace Sakura.Unity.Editor
                 rig.ResetTracking(); Check(Mathf.Abs(renderer.GetBlendShapeWeight(0)) < .01f, "Stop clears tracking writes");
             }
             finally { UnityEngine.Object.DestroyImmediate(root); UnityEngine.Object.DestroyImmediate(mesh); }
-            const string folder = "C:/AI/Unity-Verification"; Directory.CreateDirectory(folder);
+            const string folder = "G:/AI assistant sakura/Unity-Verification"; Directory.CreateDirectory(folder);
             File.WriteAllText(Path.Combine(folder, "tracking-kernel-check.json"), new JObject { ["passed"] = true, ["checks"] = checks, ["physical_tracking_verified"] = false }.ToString());
             Debug.Log("Sakura tracking kernel checks passed (" + checks + "); physical tracking remains unverified.");
         }

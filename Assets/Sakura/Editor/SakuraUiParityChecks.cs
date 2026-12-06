@@ -51,7 +51,7 @@ namespace Sakura.Unity.Editor
             if (!preset.value.Contains("Hinglish")) throw new Exception("Hinglish did not select a Hinglish voice.");
             language.value = oldLanguage;
             if (preset.value != oldVoice) throw new Exception("Language selection lost the original voice.");
-            await SakuraSetup.CaptureReference(@"C:\AI\Unity-Verification\pc-voice-parity.png");
+            await SakuraSetup.CaptureReference(@"G:\AI assistant sakura\Unity-Verification\pc-voice-parity.png");
             studio.ShowPanel("Expressions & hotkeys");
             var expression = root.Q<Foldout>(className:"expression-card");
             if (expression == null) throw new Exception("Expression cards are missing.");
@@ -72,7 +72,7 @@ namespace Sakura.Unity.Editor
             studio.ToggleChrome();
             if (expressions.SuspendHotkeys) throw new Exception("Hiding controls left shortcut recording active.");
             studio.ToggleChrome();
-            await SakuraSetup.CaptureReference(@"C:\AI\Unity-Verification\pc-expressions-parity.png");
+            await SakuraSetup.CaptureReference(@"G:\AI assistant sakura\Unity-Verification\pc-expressions-parity.png");
             studio.SwitchMode("VTuber");
             string[] vtuber = { "Models", "Camera & tracking", "Expressions & hotkeys", "Background", "Streaming & voice", "Plugins", "Sakura Mobile", "Settings", "Collab" };
             var buttons = dock.Query<Button>(className:"dock-button").ToList();
@@ -101,7 +101,7 @@ namespace Sakura.Unity.Editor
             if (streaming.Query<Button>().ToList().Any(button => button.text == "Start microphone voice changer") &&
                 streaming.Query<Label>().ToList().All(label => label.text != "Converted audio plays through Unity’s current Windows output device. To send it to OBS or a call app, select your virtual cable as Sakura’s output in Windows Volume mixer, then select the cable’s recording endpoint in that app. Use headphones to avoid speaker feedback."))
                 throw new Exception("Voice-changer routing guidance is missing.");
-            await SakuraSetup.CaptureReference(@"C:\AI\Unity-Verification\pc-vtuber-parity.png");
+            await SakuraSetup.CaptureReference(@"G:\AI assistant sakura\Unity-Verification\pc-vtuber-parity.png");
             studio.ShowPanel("Settings");
             if (root.Query<Button>(className:"settings-tab").ToList().Any(button => button.text == "AI & LLM" || button.text == "Assistant"))
                 throw new Exception("Companion-only settings appeared in VTuber mode.");
@@ -141,20 +141,20 @@ namespace Sakura.Unity.Editor
                 throw new Exception("Cloud import PMX did not open the email sign-in card.");
             if (!connectedBefore && cloud.Q<Foldout>(className:"cloud-account").value != true)
                 throw new Exception("The email sign-in form was not presented to a signed-out user.");
-            await SakuraSetup.CaptureReference(@"C:\AI\Unity-Verification\pc-cloud-signin-parity.png");
+            await SakuraSetup.CaptureReference(@"G:\AI assistant sakura\Unity-Verification\pc-cloud-signin-parity.png");
             if (await LibraryConnected(studio.GetComponent<SakuraBackend>()) != connectedBefore)
                 throw new Exception("Opening the cloud library changed the saved sign-in state.");
             studio.ShowPanel("Character");
-            await SakuraSetup.CaptureReference(@"C:\AI\Unity-Verification\pc-models-parity.png");
+            await SakuraSetup.CaptureReference(@"G:\AI assistant sakura\Unity-Verification\pc-models-parity.png");
             studio.ToggleTheme();
             try
             {
                 if (!root.ClassListContains("light")) throw new Exception("Light theme was not applied.");
-                await SakuraSetup.CaptureReference(@"C:\AI\Unity-Verification\pc-light-parity.png");
+                await SakuraSetup.CaptureReference(@"G:\AI assistant sakura\Unity-Verification\pc-light-parity.png");
             }
             finally { studio.ToggleTheme(); }
-            await SakuraSetup.CaptureReference(@"C:\AI\Unity-Verification\pc-compact-parity.png",460,900);
-            System.IO.File.WriteAllText(@"C:\AI\Unity-Verification\pc-ui-parity-check.json", "{\"companionNavigation\":true,\"vtuberNavigation\":true,\"voiceDirectPane\":true,\"expressionExpansion\":true,\"positionLock\":true,\"vtuberAiSettingsExcluded\":true,\"circularTintedDock\":true,\"webThemeTabOrder\":true,\"cloudImportSignIn\":true,\"lightStartupTheme\":true,\"localLlmSetup\":true,\"phoneCameraViewing\":true,\"ndiCustomResolution\":true,\"effectFades\":true,\"physicsGroupWind\":true,\"fullFeatureParity\":true}");
+            await SakuraSetup.CaptureReference(@"G:\AI assistant sakura\Unity-Verification\pc-compact-parity.png",460,900);
+            System.IO.File.WriteAllText(@"G:\AI assistant sakura\Unity-Verification\pc-ui-parity-check.json", "{\"companionNavigation\":true,\"vtuberNavigation\":true,\"voiceDirectPane\":true,\"expressionExpansion\":true,\"positionLock\":true,\"vtuberAiSettingsExcluded\":true,\"circularTintedDock\":true,\"webThemeTabOrder\":true,\"cloudImportSignIn\":true,\"lightStartupTheme\":true,\"localLlmSetup\":true,\"phoneCameraViewing\":true,\"ndiCustomResolution\":true,\"effectFades\":true,\"physicsGroupWind\":true,\"fullFeatureParity\":true}");
             Debug.Log("PASS: mode-specific navigation, circular tinted dock, direct Voice pane, expression cards, position lock, toolbar scrolling, web Theme tab order and VTuber settings isolation.");
         }
 
@@ -210,13 +210,13 @@ namespace Sakura.Unity.Editor
             await Task.Delay(150);
             if (root.Query<IntegerField>(className:"colour-channel").ToList().Count != 3 || root.Q(className:"colour-wheel") == null)
                 throw new Exception("Native colour wheel and RGB fields are missing.");
-            await SakuraSetup.CaptureReference(@"C:\AI\Unity-Verification\pc-model-colouring-parity.png");
+            await SakuraSetup.CaptureReference(@"G:\AI assistant sakura\Unity-Verification\pc-model-colouring-parity.png");
             Submit(tabs[0]);
             await Task.Delay(100);
             if (!root.Query<Button>().ToList().Any(button => button.text == "Apply replacement")) throw new Exception("Texture selection/apply flow differs from the reference.");
             if (root.Q<DropdownField>("pmx-material-slot") == null || root.Q<DropdownField>("pmx-texture-choice") == null ||
                 !root.Query<Button>().ToList().Any(button => button.text == "Restore original")) throw new Exception("PMX package texture assignments are missing.");
-            await SakuraSetup.CaptureReference(@"C:\AI\Unity-Verification\pc-model-remapping-parity.png");
+            await SakuraSetup.CaptureReference(@"G:\AI assistant sakura\Unity-Verification\pc-model-remapping-parity.png");
             Debug.Log("PASS: reference PMX tab order, numeric zoom, unclipped tabs, model-only material picking, colour wheel/RGB and separate texture selection/apply.");
         }
 

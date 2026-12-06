@@ -87,7 +87,7 @@ namespace Sakura.Unity.Editor
             var root = studio.GetComponent<UIDocument>().rootVisualElement;
             if (root.Q<IntegerField>("cubism-port")?.value != 22033 || root.Q("cubism-connect") == null || root.Q("cubism-disconnect") == null || root.Q("cubism-stream") == null || root.Q("cubism-feed") == null)
                 throw new Exception("Cubism plugin controls are missing.");
-            await SakuraSetup.CaptureReference(@"C:\AI\Unity-Verification\pc-cubism-sync.png");
+            await SakuraSetup.CaptureReference(@"G:\AI assistant sakura\Unity-Verification\pc-cubism-sync.png");
             Debug.Log("PASS: native Cubism plugin controls. No Editor connection or parameter streaming was enabled.");
         }
     }

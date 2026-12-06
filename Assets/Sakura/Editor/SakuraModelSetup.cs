@@ -101,14 +101,14 @@ namespace Sakura.Unity.Editor
                 }
                 finally { RenderTexture.active = previous; UnityEngine.Object.Destroy(pixels); }
                 reports.Add(new { format, path, materials = materials.Length, visiblePixels = visible, shaders = materials.Select(material => material.shader.name).Distinct().ToArray(), details = viewport.ImportDetails });
-                await SakuraSetup.CaptureReference(@"C:\AI\Unity-Verification\" + output + ".png");
+                await SakuraSetup.CaptureReference(@"G:\AI assistant sakura\Unity-Verification\" + output + ".png");
             }
             string lastFormat = viewport.LoadedFormat;
             await viewport.LoadModel(SakuraBackend.EditorSourceFolder, "pmx/missing-test-model.pmx");
             if (!viewport.HasAvatar || viewport.LoadedFormat != lastFormat || viewport.LastImportError == null)
                 throw new Exception("Failed-load recovery did not preserve the previous model.");
             await SakuraSetup.VerifyDoubleClick();
-            File.WriteAllText(@"C:\AI\Unity-Verification\model-import-check.json", Newtonsoft.Json.JsonConvert.SerializeObject(new { models = reports, failedLoadPreservesAvatar = true }, Newtonsoft.Json.Formatting.Indented));
+            File.WriteAllText(@"G:\AI assistant sakura\Unity-Verification\model-import-check.json", Newtonsoft.Json.JsonConvert.SerializeObject(new { models = reports, failedLoadPreservesAvatar = true }, Newtonsoft.Json.Formatting.Indented));
         }
     }
 }

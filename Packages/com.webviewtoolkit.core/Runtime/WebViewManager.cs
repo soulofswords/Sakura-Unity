@@ -80,6 +80,9 @@ namespace WebViewToolkit
         {
             // Register global cleanup
             Application.quitting += OnApplicationQuit;
+#if UNITY_EDITOR
+            EditorApplication.quitting += OnEditorQuitting;
+#endif
         }
 
         private void Initialize()
@@ -194,6 +197,10 @@ namespace WebViewToolkit
         /// </summary>
         public void Shutdown()
         {
+            Application.quitting -= OnApplicationQuit;
+#if UNITY_EDITOR
+            EditorApplication.quitting -= OnEditorQuitting;
+#endif
             if (!IsInitialized) return;
 
             Debug.Log("[WebViewManager] Shutting down...");

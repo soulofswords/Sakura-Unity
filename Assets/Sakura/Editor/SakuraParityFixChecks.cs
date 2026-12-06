@@ -13,7 +13,7 @@ namespace Sakura.Unity.Editor
     public static class SakuraParityFixChecks
     {
         const string Pending = "sakura-parity-fixes-check";
-        const string Folder = @"C:\AI\Unity-Verification\ui-parity-2026-11-16";
+        const string Folder = @"G:\AI assistant sakura\Unity-Verification\ui-parity-2026-11-16";
         static SakuraParityFixChecks()
         {
             EditorApplication.update += () =>
@@ -61,7 +61,7 @@ namespace Sakura.Unity.Editor
                 {
                     await Check("converted-" + format.ToLowerInvariant() + "-import", async () =>
                     {
-                        const string source = @"C:\AI\Unity-Verification\converter-2026-11-16";
+                        const string source = @"G:\AI assistant sakura\Unity-Verification\converter-2026-11-16";
                         string name = "Irida_to_" + format + (format == "VRM" ? "_unity" : "_final");
                         await viewport.LoadModel(source, "converted/" + name + "/" + name + "." + format.ToLowerInvariant());
                         if (!viewport.HasAvatar || viewport.LastImportError != null || viewport.LoadedFormat != format)

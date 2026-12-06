@@ -52,9 +52,13 @@ namespace Sakura.Unity.Editor
             {
                 await Task.Delay(100);
                 using (var enter = PointerEnterEvent.GetPooled()) { enter.target = card; card.SendEvent(enter); }
+                using (var leave = PointerLeaveEvent.GetPooled()) { leave.target = card; card.SendEvent(leave); }
+                await Task.Delay(300);
+                if (previews.Loading || previews.HasPreview) throw new Exception("Passing over a card started a live model import.");
+                using (var enter = PointerEnterEvent.GetPooled()) { enter.target = card; card.SendEvent(enter); }
                 var image = card.Q<Image>(className: "local-preview-image");
                 float deadline = Time.realtimeSinceStartup + 40;
-                while (image.image == null && Time.realtimeSinceStartup < deadline && card.Q<Label>(className: "local-preview-status").text != "Preview unavailable")
+                while (image.image is not RenderTexture && Time.realtimeSinceStartup < deadline && card.Q<Label>(className: "local-preview-status").text != "Preview unavailable")
                 {
                     if (SakuraLocalPreviews.ImportsInFlight > 1) throw new Exception("Local previews imported multiple models concurrently.");
                     await Task.Delay(100);
@@ -66,7 +70,7 @@ namespace Sakura.Unity.Editor
                 if (viewport.AvatarRoot != mainAvatar || viewport.LoadedModelPath != selected) throw new Exception("Local preview replaced the active character.");
                 if (!previews.GetComponentsInChildren<Renderer>().All(renderer => renderer.gameObject.layer == SakuraLocalPreviews.PreviewLayer))
                     throw new Exception("A local preview renderer escaped its dedicated layer.");
-                await SakuraSetup.CaptureReference(@"C:\AI\Unity-Verification\pc-local-hover-preview.png");
+                await SakuraSetup.CaptureReference(@"G:\AI assistant sakura\Unity-Verification\pc-local-hover-preview.png");
                 fixture.RemoveFromHierarchy();
                 if (previews.HasPreview || previews.Loading) throw new Exception("Closing the picker retained its preview model or import.");
                 await Task.Delay(100);

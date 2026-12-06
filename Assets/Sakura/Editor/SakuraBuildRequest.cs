@@ -8,8 +8,8 @@ namespace Sakura.Unity.Editor
     [InitializeOnLoad]
     public static class SakuraBuildRequest
     {
-        private const string Request = @"C:\AI\Unity-Verification\run-build.request";
-        private const string Result = @"C:\AI\Unity-Verification\build-request-result.json";
+        private const string Request = @"G:\AI assistant sakura\Unity-Verification\run-build.request";
+        private const string Result = @"G:\AI assistant sakura\Unity-Verification\build-request-result.json";
 
         static SakuraBuildRequest() { EditorApplication.update += Tick; }
 

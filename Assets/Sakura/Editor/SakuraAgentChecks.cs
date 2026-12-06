@@ -50,7 +50,7 @@ namespace Sakura.Unity.Editor
             try
             {
                 await Call(backend,"/api/settings",new JObject {["conversation_mode"]="teacher"});
-                string folder=@"C:\AI\Unity-Verification\agent-test-workspace";Directory.CreateDirectory(folder);
+                string folder=@"G:\AI assistant sakura\Unity-Verification\agent-test-workspace";Directory.CreateDirectory(folder);
                 var task=await Call(backend,"/api/agent/tasks",new JObject {["goal"]="Native migration verification: reject a directory listing without executing it.",["workspace"]=folder,["auto_continue"]=false,["approval_mode"]="ask"});
                 id=(string)task["id"];
                 var proposed=await Call(backend,"/api/agent/tasks/"+id+"/propose",new JObject {["tool"]="files.list",["arguments"]=new JObject {["path"]="."},["reason"]="Disposable native integration test; reject without execution."});
@@ -59,7 +59,7 @@ namespace Sakura.Unity.Editor
                 var result=await Call(backend,"/api/agent/actions/"+(string)step["id"]+"/decision",new JObject {["approve"]=false});
                 if((string)result["action"]?["status"]!="rejected")throw new Exception("Rejection not recorded");
                 await Call(backend,"/api/agent/tasks/"+id+"/cancel",new JObject());
-                File.WriteAllText(@"C:\AI\Unity-Verification\native-agent-check.json","{\"authorized\":true,\"taskCreated\":true,\"actionRejected\":true,\"ownerTasksPreserved\":true}");
+                File.WriteAllText(@"G:\AI assistant sakura\Unity-Verification\native-agent-check.json","{\"authorized\":true,\"taskCreated\":true,\"actionRejected\":true,\"ownerTasksPreserved\":true}");
             }
             finally
             {
@@ -67,7 +67,7 @@ namespace Sakura.Unity.Editor
                 await Call(backend,"/api/settings",new JObject {["conversation_mode"]=previous});
             }
             studio.SwitchMode("Companion");studio.SwitchMode("Agent");
-            await SakuraSetup.CaptureReference(@"C:\AI\Unity-Verification\native-agent.png");
+            await SakuraSetup.CaptureReference(@"G:\AI assistant sakura\Unity-Verification\native-agent.png");
             Debug.Log("PASS: native Agent authorization, task create/inspect, proposed action rejection, cancellation, deletion; owner conversation preference restored.");
         }
     }

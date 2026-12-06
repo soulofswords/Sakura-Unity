@@ -2,7 +2,7 @@
 
 Sakura's Unity 6 app is available as separate **Companion** and **standalone VTuber** installers for Windows x64. **Sakura Mobile** is available as an Android ARM64 preview. Both Windows installers include the backend and its Python runtime.
 
-[Download from Sakura-Downloads](https://github.com/soulofswords/Sakura-Downloads/releases/latest) · [Project site](https://soulofswords.github.io/Sakura-website/)
+[Download from Sakura-Downloads](https://github.com/soulofswords/Sakura-Downloads/releases/latest) · [Quick-start guide](Docs/Quick-start.md) · [Project site](https://soulofswords.github.io/Sakura-website/)
 
 <p align="center">
   <img src="Docs/screenshots/companion-chat.png" alt="Sakura Companion on Unity: chat card and rendered VRM character" width="49%">
@@ -39,9 +39,20 @@ Unity -batchmode -quit -projectPath <this repo> \
 
 Stage each clean Windows player with `Tools/package_windows.py --source <backend-checkout> --player <player-folder> --output <new-stage-folder> --edition <companion|vtuber>`. The backend checkout must have its release dependencies and runtime cache prepared. Compile `Tools/SakuraWindowsInstaller.iss` with Inno Setup 6, passing `/DEdition=Companion` or `/DEdition=VTuber`, `/DVersion=<version>`, and `/DPayload=<absolute-stage-folder>` to ISCC. The installers use separate per-user directories and keep each edition's existing settings on reinstall.
 
+## Work and streaming controls
+
+- In Windows Companion, open **Voice & speech → Meeting notes**. Choose computer audio, a microphone, or both before starting. Sakura saves searchable Markdown transcripts locally and labels each entry by input source.
+- Open **Commands** or press **Ctrl+K** while Sakura has focus to find a panel or switch modes.
+- In Agent, open **Skills → Workflow packs** to share procedures as JSON and review each workflow before importing it. In **Integrations → Local knowledge folders**, approved DOCX, PPTX, XLSX, and text-based PDF files retain their heading, slide, sheet, or page in search results.
+- In Windows settings, open **General → More Sakura features → OBS producer and phone hotkey deck**. Configure OBS WebSocket and save scene buttons to the deck. A paired Android client can use those buttons in **Connect to PC** when connected to VTuber. The **Chat Reader** and **AI VTuber cohost** panels have an optional review queue and blocked phrases.
+
 ## Verification
 
-Rendering bugs that only appear in built players (Unity strips shaders no scene references) are guarded by a built-player harness: run any edition with `--sakura-verify` and it loads real Live2D/PMX/VRM models, **counts rendered avatar pixels**, exercises greeting/dance rigs, panels and the transparent window, then writes `built-<edition>-<index>.json` plus screenshots to `C:\AI\Unity-Verification` and quits. `--sakura-verify-hold` keeps the window open for inspection. Example receipt from the current build: VRM import error `null`, 4513 visible avatar pixels, shaders `VRM10/Universal Render Pipeline/MToon10` + `UniGLTF/UniUnlit`, mode isolation and transparent-window restore `true`.
+Run the full Unity EditMode suite with `python Tools/verify_all.py --all-unity --skip-python`. The runner downloads any missing UniVRM v0.131.4 and MMD Loader v0.5.1 fixtures from pinned upstream revisions and verifies their SHA-256 checksums.
+
+Rendering bugs that only appear in built players (Unity strips shaders no scene references) are guarded by a built-player harness: run any edition with `--sakura-verify` and it loads real Live2D/PMX/VRM models, **counts rendered avatar pixels**, exercises greeting/dance rigs, panels and the transparent window, then writes `built-<edition>-<index>.json` plus screenshots to `G:\AI assistant sakura\Unity-Verification` and quits. `--sakura-verify-hold` keeps the window open for inspection. Example receipt from the current build: VRM import error `null`, 4513 visible avatar pixels, shaders `VRM10/Universal Render Pipeline/MToon10` + `UniGLTF/UniUnlit`, mode isolation and transparent-window restore `true`.
+
+Use `--sakura-verify --sakura-verify-strict` on a developer build with the bundled backend and verification avatar fixtures. A failed backend connection, zero rendered VRM pixels, a microphone left on, or a failed edition-specific check produces exit code 1. Set `SAKURA_VERIFY_OUTPUT` to collect each run in its own folder.
 
 ## Status
 
@@ -49,4 +60,4 @@ Active migration, verified per change: VRM/PMX/Live2D rendering, transparent Com
 
 ## License
 
-Third-party packages and SDKs (UniVRM, Cubism, MMD tooling, WebView toolkit) retain their own licenses. Character models, artwork and weights are not part of this repository. Application source follows the terms stated in the [main Sakura repository](https://github.com/soulofswords/Sakura).
+The [main Sakura repository's license](https://github.com/soulofswords/Sakura#licence) identifies GNU GPL v3.0 for Sakura's original application source and documents the optional Live2D integration exception. Third-party packages and SDKs (UniVRM, Cubism, MMD tooling, WebView toolkit) retain their own licenses. Personal character models, artwork and weights are excluded. The embedded MMD Loader includes redistributable upstream test fixtures and sample models.

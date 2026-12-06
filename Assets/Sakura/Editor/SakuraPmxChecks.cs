@@ -111,8 +111,8 @@ namespace Sakura.Unity.Editor
             using (var submit = NavigationSubmitEvent.GetPooled()) { submit.target = tabs[1]; tabs[1].SendEvent(submit); }
             if (ui.Query<Slider>().ToList().Count(slider => new[] { "Brightness", "Ambient fill", "Authored material tint", "Toon shading", "Directional shading", "Sphere / shine maps", "Specular highlights", "Colour saturation" }.Contains(slider.label)) != 8)
                 throw new Exception("PMX appearance controls are unreachable from Texture coloring.");
-            await SakuraSetup.CaptureReference(@"C:\AI\Unity-Verification\pmx-native-tools.png");
-            File.WriteAllText(@"C:\AI\Unity-Verification\pmx-tools-check.json", "{\"transparencyIndependentOfColour\":true,\"colourTexturePixels\":true,\"appearanceShader\":true,\"boneFreeze\":true,\"persistenceReload\":true,\"snapshot\":true,\"breathingAdvances\":true,\"nativeTabs\":true}");
+            await SakuraSetup.CaptureReference(@"G:\AI assistant sakura\Unity-Verification\pmx-native-tools.png");
+            File.WriteAllText(@"G:\AI assistant sakura\Unity-Verification\pmx-tools-check.json", "{\"transparencyIndependentOfColour\":true,\"colourTexturePixels\":true,\"appearanceShader\":true,\"boneFreeze\":true,\"persistenceReload\":true,\"snapshot\":true,\"breathingAdvances\":true,\"nativeTabs\":true}");
         }
     }
 }

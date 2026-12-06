@@ -74,7 +74,7 @@ namespace Sakura.Unity.Editor
                 manager.Configure(id, .2f, .2f, .12f, 0, true, true, false);
                 if (!item.follow || !File.Exists(profile)) throw new Exception("Stage item attachment or profile persistence was lost.");
                 await Task.Delay(150);
-                await SakuraSetup.CaptureReference(@"C:\AI\Unity-Verification\pc-stage-items.png");
+                await SakuraSetup.CaptureReference(@"G:\AI assistant sakura\Unity-Verification\pc-stage-items.png");
                 manager.Remove(id);
                 if (manager.Items.Any(value => value.id == id) || File.Exists(SakuraStageItems.OwnImagePath(folder, id)) || !File.Exists(original))
                     throw new Exception("Stage item removal retained its owned image or removed the original file.");
@@ -129,7 +129,7 @@ namespace Sakura.Unity.Editor
                     manager.StopAnimation(id);
                     if (item.animationPlaying) throw new Exception("Live2D item animation did not stop.");
                 }
-                await SakuraSetup.CaptureReference(@"C:\AI\Unity-Verification\pc-stage-item-live2d.png");
+                await SakuraSetup.CaptureReference(@"G:\AI assistant sakura\Unity-Verification\pc-stage-item-live2d.png");
                 Debug.Log("PASS: real imported Live2D item pixels, bounded offscreen rendering and main-avatar preservation. Original stage-item profile restored.");
             }
             finally
