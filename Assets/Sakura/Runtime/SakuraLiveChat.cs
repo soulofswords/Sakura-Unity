@@ -15,7 +15,11 @@ namespace Sakura.Unity
         public event Action Changed;
         private SakuraBackend backend;
         private SakuraVoice voice;
-        private readonly Queue<JObject> messages = new Queue<JObject>();
+        private readonly List<JObject> messages = new List<JObject>();
+        private JObject approvedViewer;
+        private bool reviewBeforeSpeaking;
+        private string blockedWords = "";
+        private string[] blockedTerms = Array.Empty<string>();
         private readonly HashSet<string> seen = new HashSet<string>();
         private readonly Queue<string> seenOrder = new Queue<string>();
         private string mode;
@@ -55,7 +59,7 @@ namespace Sakura.Unity
         {
             if (backend == null || backend.Mode == "Agent") { Notify("Return to Companion or VTuber mode first."); return; }
             int revision = ++generation; mode = backend.Mode; pending = true; Active = false;
-            messages.Clear(); seen.Clear(); seenOrder.Clear(); Notify("Connecting livestream chat…");
+            messages.Clear(); approvedViewer = null; seen.Clear(); seenOrder.Clear(); Notify("Connecting livestream chat…");
             backend.Api(mode == "VTuber" ? "/api/unity/start-voice" : "/api/unity/start-services","{}",(_,error) =>
             {
                 if (revision != generation || backend.Mode != mode) return;
@@ -72,7 +76,7 @@ namespace Sakura.Unity
         }
         public void Disconnect()
         {
-            generation++; Active = false; pending = false; polling = false; messages.Clear();
+            generation++; Active = false; pending = false; polling = false; messages.Clear(); approvedViewer = null;
             voice?.StopSpeaking();
             if (backend != null && backend.Connected) backend.Api("/api/vtuber/disconnect","{}",(_,error) => { if (error != null) Notify(error); });
             Notify("Disconnected");
@@ -105,16 +109,20 @@ namespace Sakura.Unity
                             if (entry is JObject message)
                             {
                                 if (emoteDrops && effects != null && message["emotes"] is JArray emoteIds) effects.DropEmotes(emoteIds.Values<string>());
-                                messages.Enqueue((JObject)message.DeepClone());
+                                if (AcceptComment(message)) messages.Add((JObject)message.DeepClone());
                             }
-                            while (messages.Count > 20) messages.Dequeue();
+                            if (messages.Count > 20) messages.RemoveAt(0);
                         }
+                        Changed?.Invoke();
                     }
                     catch (Exception) { Notify("The chat service returned an unreadable message."); }
                 });
             }
-            if (pending || messages.Count == 0 || voice == null || voice.Speaking || backend.Busy || Time.unscaledTime < nextRead) return;
-            var viewer = messages.Dequeue();
+            if (pending || (approvedViewer == null && (reviewBeforeSpeaking || messages.Count == 0)) ||
+                voice == null || voice.Speaking || backend.Busy || Time.unscaledTime < nextRead) return;
+            var viewer = approvedViewer ?? messages[0];
+            if (approvedViewer == null) messages.RemoveAt(0);
+            approvedViewer = null; Changed?.Invoke();
             string text = (string)viewer["text"] ?? "", author = (string)viewer["author"] ?? "Viewer";
             if (text.Length == 0) return;
             pending = true;
@@ -295,9 +303,70 @@ namespace Sakura.Unity
         }
         private void OnDisable() { if (Active || pending) Disconnect(); }
 
+        private bool AcceptComment(JObject message)
+        {
+            string text = CommentText(message);
+            return text.Length > 0 && !blockedTerms.Any(term => text.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0)
+                && !messages.Any(item => string.Equals(CommentText(item), text, StringComparison.OrdinalIgnoreCase))
+                && !string.Equals(CommentText(approvedViewer), text, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string CommentText(JObject item) => Regex.Replace(((string)item?["text"] ?? "").Trim(), @"\s+", " ");
+
+        private void BuildReviewQueue(VisualElement parent)
+        {
+            var review = new Toggle("Review comments before Sakura speaks") { value = reviewBeforeSpeaking };
+            parent.Add(review);
+            var words = new TextField("Block phrases (comma-separated)") { value = blockedWords, maxLength = 300 };
+            parent.Add(words);
+            var list = new VisualElement(); parent.Add(list);
+            string signature = null;
+            void Draw()
+            {
+                string key = reviewBeforeSpeaking
+                    ? "review\n" + string.Join("\n", messages.Select(item => (string)item["id"])) + (approvedViewer == null ? "" : "\napproved")
+                    : "";
+                if (signature == key) return;
+                signature = key; list.Clear();
+                if (!reviewBeforeSpeaking) return;
+                if (approvedViewer != null) list.Add(new Label("Approved comment waiting for playback."));
+                foreach (var item in messages)
+                {
+                    var row = new VisualElement(); list.Add(row);
+                    var text = new Label(((string)item["author"] ?? "Viewer") + " · " + CommentText(item)) { enableRichText = false };
+                    text.style.whiteSpace = WhiteSpace.Normal; row.Add(text);
+                    var speak = new Button(() =>
+                    {
+                        if (approvedViewer != null || !messages.Remove(item)) return;
+                        approvedViewer = item; Draw();
+                    }) { text = "Speak" };
+                    speak.SetEnabled(approvedViewer == null); row.Add(speak);
+                    row.Add(new Button(() => { messages.Remove(item); Draw(); }) { text = "Skip" });
+                }
+                if (messages.Count == 0 && approvedViewer == null) list.Add(new Label("No comments awaiting review."));
+            }
+            review.RegisterValueChangedCallback(evt =>
+            {
+                reviewBeforeSpeaking = evt.newValue;
+                if (!reviewBeforeSpeaking) { messages.Clear(); approvedViewer = null; }
+                Draw();
+            });
+            words.RegisterValueChangedCallback(evt =>
+            {
+                blockedWords = evt.newValue ?? "";
+                blockedTerms = blockedWords.Split(',').Select(term => term.Trim()).Where(term => term.Length > 0).ToArray();
+                bool Blocked(JObject item) => blockedTerms.Any(term => CommentText(item).IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0);
+                messages.RemoveAll(item => Blocked(item));
+                if (approvedViewer != null && Blocked(approvedViewer)) approvedViewer = null;
+                Draw();
+            });
+            Changed += Draw; list.RegisterCallback<DetachFromPanelEvent>(_ => Changed -= Draw);
+            Draw();
+        }
+
         public static void BuildPanel(SakuraLiveChat chat, VisualElement parent, bool reader)
         {
-            var card = new VisualElement(); card.AddToClassList("card"); parent.Add(card); parent = card;
+            var card = new VisualElement { name = "live-chat-controls" }; card.AddToClassList("card"); parent.Add(card); parent = card;
             var title = new Label(reader ? "Chat Reader" : "AI VTuber cohost"); title.AddToClassList("card-title"); parent.Add(title);
             var service = new DropdownField("Livestream source",new List<string> { "YouTube","Twitch","YouTube + Twitch" },0); parent.Add(service);
             var youtube = new TextField("YouTube livestream URL"); parent.Add(youtube);
@@ -305,6 +374,7 @@ namespace Sakura.Unity
             parent.Add(new Button(() => chat.Connect(new[] { "youtube","twitch","both" }[service.index],youtube.value,twitch.value)) { text = "Connect" });
             parent.Add(new Button(chat.Disconnect) { text = "Disconnect" });
             var status = new Label(chat.Status); status.style.whiteSpace = WhiteSpace.Normal; parent.Add(status);
+            chat.BuildReviewQueue(parent);
             var authCard = new VisualElement(); authCard.AddToClassList("card"); parent.Add(authCard);
             var authTitle = new Label("Twitch sign-in"); authTitle.AddToClassList("card-title"); authCard.Add(authTitle);
             var client = new TextField("Twitch client ID") { value = chat.TwitchClientId, maxLength = 64 }; authCard.Add(client);

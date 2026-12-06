@@ -24,12 +24,12 @@ namespace Sakura.Unity
             zoom.Add(new Button(() => SetZoom(viewport.ZoomPercent + 10)) { text = "+" });
             zoom.Add(new Button(() => SetZoom(100)) { text = "100%" });
             value.RegisterValueChangedCallback(change => SetZoom(change.newValue));
-            var strip = new ScrollView(ScrollViewMode.Horizontal); strip.AddToClassList("model-tabs"); owner.Add(strip);
-            tabs = strip.contentContainer; tabs.style.flexDirection = FlexDirection.Row;
+            tabs = new VisualElement();
+            tabs.AddToClassList("model-tabs");
+            owner.Add(tabs);
             string[] pages = viewport.LoadedFormat == "Live2D"
                 ? new[] { "Texture remapping","Texture coloring","Expressions & hotkeys","Bones","Mouth","Parameters","Effects","Motion" }
                 : new[] { "Texture remapping","Texture coloring","Expressions & hotkeys","Bones","Mouth","Effects" };
-            strip.EnableInClassList("model-tabs-three",viewport.LoadedFormat != "Live2D");
             foreach (string page in pages)
             {
                 string tab = page;

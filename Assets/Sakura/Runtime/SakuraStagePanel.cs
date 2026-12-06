@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -28,7 +27,8 @@ namespace Sakura.Unity
         readonly List<string> paths = new List<string>();
         readonly List<string> selectionIds = new List<string>();
         string browsing = "";
-        bool alive = true, updating;
+        bool alive = true, updating, importing;
+        int refreshVersion;
         public SakuraStagePanel(SakuraBackend backend, SakuraAvatarViewport viewport, VisualElement parent, bool props = false)
         {
             this.backend = backend; this.viewport = viewport;
@@ -94,8 +94,19 @@ namespace Sakura.Unity
         }
         public void Refresh()
         {
-            assets.Clear();
-            backend.Api("/api/scenery/assets?kind=stage", null, (json, error) => { if (!alive) return; if (error != null) { Notice(error); return; } ReadAssets(json); backend.Api("/api/scenery/assets?kind=prop", null, (prop, failure) => { if (!alive) return; if (failure != null) { Notice(failure); return; } ReadAssets(prop); RenderLibrary(); }); });
+            int request = ++refreshVersion;
+            backend.Api("/api/scenery/assets?kind=stage", null, (json, error) =>
+            {
+                if (!alive || request != refreshVersion) return;
+                backend.Api("/api/scenery/assets?kind=prop", null, (prop, failure) =>
+                {
+                    if (!alive || request != refreshVersion) return;
+                    assets.Clear();
+                    if (error == null) ReadAssets(json); else Notice(error);
+                    if (failure == null) ReadAssets(prop); else Notice(failure);
+                    RenderLibrary();
+                });
+            });
         }
         void ReadAssets(string json) { try { assets.AddRange((JObject.Parse(json)["models"] as JArray ?? new JArray()).OfType<JObject>()); } catch (JsonException e) { Notice(e.Message); } }
         void RenderLibrary()
@@ -116,21 +127,19 @@ namespace Sakura.Unity
         }
         async Task ImportFolder()
         {
-            string input = Path.GetFullPath(folder.value.Trim().Trim('"'));
-            if (!Directory.Exists(input)) throw new DirectoryNotFoundException("Choose the complete PMX asset folder.");
-            string python = SakuraBackend.PythonExecutable(backend.SourceFolder);
-            // Reuse the source application's validated package importer, including its dedicated scenery bucket.
-            const string script = "import json,sys;from pathlib import Path;from model_import import import_package,MAX_BYTES;p=json.loads(sys.stdin.read());base=Path(p['folder']);files=[];total=0\nfor f in base.rglob('*'):\n if f.is_symlink():raise ValueError('Symbolic links are not supported')\n if f.is_file():\n  total+=f.stat().st_size\n  if total>MAX_BYTES or len(files)>=5000:raise ValueError('Package exceeds 512 MB or 5000 files')\n  files.append((str(Path(base.name)/f.relative_to(base)).replace(chr(92),'/'),f.read_bytes()))\nprint(json.dumps(import_package(Path(p['root'])/'models',files,'pmx','','',p['kind'])))";
-            var info = new ProcessStartInfo(python) { Arguments = "-c \"" + script + "\"", WorkingDirectory = backend.SourceFolder, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = System.Text.Encoding.UTF8, StandardErrorEncoding = System.Text.Encoding.UTF8 };
-            string body = new JObject { ["folder"] = input, ["root"] = backend.SourceFolder, ["kind"] = kind.index == 0 ? "stage" : "prop" }.ToString(Formatting.None);
-            Notice("Importing complete scenery folder…");
-            using (var process = new Process { StartInfo = info })
+            if (importing) return;
+            string input = folder.value.Trim().Trim('"');
+            if (!Path.IsPathRooted(input) || !Directory.Exists(input))
+                throw new DirectoryNotFoundException("Choose the complete PMX asset folder.");
+            importing = true;
+            try
             {
-                process.Start(); var output = process.StandardOutput.ReadToEndAsync(); var errors = process.StandardError.ReadToEndAsync(); await process.StandardInput.WriteAsync(body); process.StandardInput.Close();
-                await Task.Run(() => process.WaitForExit()); string result = await output, error = await errors;
-                if (process.ExitCode != 0) throw new InvalidOperationException("Scenery import failed. " + error.Trim());
-                JObject.Parse(result); Notice("Imported complete package. Refreshing the scenery library…"); if (alive) Refresh();
+                Notice("Importing complete scenery folder…");
+                await backend.ImportScenery(Path.GetFullPath(input), kind.index == 0 ? "stage" : "prop");
+                Notice("Imported complete package. Refreshing the scenery library…");
+                if (alive) Refresh();
             }
+            finally { importing = false; }
         }
     }
 }

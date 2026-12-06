@@ -35,7 +35,11 @@ namespace Sakura.Unity
         readonly Dictionary<CubismParameter, (float before, float after)> parameterWrites = new Dictionary<CubismParameter, (float, float)>();
         readonly HashSet<Entry> applied = new HashSet<Entry>();
         Entry reaction;
+        Entry cubismSmile;
         float reactionWeight, reactionUntil;
+#if SAKURA_PREVIEW_VERIFY
+        internal bool ReplyExpressionApplied => reaction != null && reactionWeight > .005f;
+#endif
         CubismModel cubism;
         Vrm10Instance vrm;
         string preference;
@@ -63,6 +67,7 @@ namespace Sakura.Unity
                 if (expressionKeys != null)
                     foreach (var key in expressionKeys)
                     { var captured = key; Add("vrm:" + key.Name, key.Name, value => vrm.Runtime.Expression.SetWeight(captured, value)); }
+                if (!entries.Any(entry => SakuraLipSync.AutomaticMouthName(entry.Name))) AddMeshExpressions(mouthOnly: true);
             }
             else if (cubism != null)
             {
@@ -72,25 +77,15 @@ namespace Sakura.Unity
                     var entry = Add("parameter:" + parameter.Id, "Parameter · " + parameter.Id, value => WriteParameter(captured, Mathf.Lerp(captured.MinimumValue, captured.MaximumValue, value)));
                     entry.Strength = Mathf.InverseLerp(parameter.MinimumValue, parameter.MaximumValue, parameter.DefaultValue);
                 }
+                var mouthForm = cubism.Parameters.FirstOrDefault(parameter => parameter.Id == "ParamMouthForm");
+                if (mouthForm != null)
+                    cubismSmile = new Entry { Apply = weight =>
+                        WriteParameter(mouthForm, Mathf.Lerp(mouthForm.DefaultValue, mouthForm.MaximumValue, weight)) };
                 try { LoadLiveExpressions(modelKey); }
                 catch (Exception error) { ImportWarning = "Some Live2D expressions could not be loaded: " + error.Message; Debug.LogWarning(ImportWarning); }
                 var controller = GetComponent<CubismUpdateController>(); HasUpdateController = controller != null; if (controller != null) controller.Refresh();
             }
-            else
-            {
-                int meshIndex = 0;
-                foreach (var renderer in GetComponentsInChildren<SkinnedMeshRenderer>(true))
-                {
-                    if (renderer.sharedMesh == null) { meshIndex++; continue; }
-                    for (int index = 0; index < renderer.sharedMesh.blendShapeCount; index++)
-                    {
-                        int captured = index; var target = renderer;
-                        string name = renderer.sharedMesh.GetBlendShapeName(index);
-                        Add("mesh:" + meshIndex + ":" + index, name, value => { if (target != null) target.SetBlendShapeWeight(captured, value * 100); });
-                    }
-                    meshIndex++;
-                }
-            }
+            else AddMeshExpressions(mouthOnly: false);
             AddActions();
             if (PlayerPrefs.HasKey(preference))
             {
@@ -119,6 +114,23 @@ namespace Sakura.Unity
         Entry Add(string id, string name, Action<float> apply)
         {
             var entry = new Entry { Id = id, Name = name, Label = name, Apply = apply }; entries.Add(entry); return entry;
+        }
+        void AddMeshExpressions(bool mouthOnly)
+        {
+            int meshIndex = 0;
+            foreach (var renderer in GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                var mesh = renderer.sharedMesh;
+                if (mesh != null)
+                    for (int index = 0; index < mesh.blendShapeCount; index++)
+                    {
+                        string name = mesh.GetBlendShapeName(index);
+                        if (mouthOnly && !SakuraLipSync.AutomaticMouthName(name)) continue;
+                        int captured = index; var target = renderer;
+                        Add("mesh:" + meshIndex + ":" + index, name, value => { if (target != null) target.SetBlendShapeWeight(captured, value * 100); });
+                    }
+                meshIndex++;
+            }
         }
         bool KeyUsed(string key, string except = null) => entries.Any(entry => entry.Id != except && entry.Hotkey == key) || actions.Any(entry => entry.Id != except && entry.Hotkey == key);
         static bool LegacyManual(Entry entry) => entry.Source == null && !string.IsNullOrEmpty(entry.Hotkey) && !System.Text.RegularExpressions.Regex.IsMatch(entry.Hotkey, @"^Ctrl\+(?:(?:Alt|Shift)\+)*Digit[0-9]$");
@@ -289,10 +301,10 @@ namespace Sakura.Unity
             if (reaction != null && !reaction.Active && applied.Remove(reaction) && cubism == null) reaction.Apply(0);
             reaction = null;
         }
-        public bool SetReplyMood(string mood)
+        public bool SetReplyMood(string mood, float seconds = 6)
         {
             StopReplyMood();
-            return SetMood(mood, 6);
+            return seconds > 0 && SetMood(mood, seconds);
         }
         public void ReactToTouch(bool head)
         {
@@ -314,6 +326,7 @@ namespace Sakura.Unity
             const string unsafeNames = @"outfit|cloth|dress|nude|undress|remove|toggle|accessor|stocking|weapon|hide|衣|服|脱|消|口|mouth|blink|ウィンク|まばたき|eyeclose";
             var chosen = entries.FirstOrDefault(entry => !entry.Id.StartsWith("motion:", StringComparison.Ordinal) && !System.Text.RegularExpressions.Regex.IsMatch(entry.Name + " " + entry.Label, unsafeNames, System.Text.RegularExpressions.RegexOptions.IgnoreCase)
                 && System.Text.RegularExpressions.Regex.IsMatch(entry.Name + " " + entry.Label, pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+            if (chosen == null && (mood == "happy" || mood == "amused")) chosen = cubismSmile;
             if (chosen == null) return false;
             if (reaction != chosen)
             {
@@ -410,6 +423,9 @@ namespace Sakura.Unity
         }
         public void ApplyNow()
         {
+            if (cubismSmile != null && reaction == cubismSmile && reactionWeight > .005f
+                && !entries.Any(entry => entry.Active || entry.PreviewUntil > Time.unscaledTime))
+                cubismSmile.Apply(reactionWeight);
             foreach (var entry in entries)
             {
                 bool active = entry.Active || entry.PreviewUntil > Time.unscaledTime;

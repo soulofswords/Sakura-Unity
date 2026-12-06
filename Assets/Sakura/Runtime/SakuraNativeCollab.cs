@@ -21,7 +21,9 @@ namespace Sakura.Unity
     {
         sealed class Peer : IDisposable
         {
-            public string Id, Session, ModelPath;
+            public string Id, Session, ModelPath, ModelFolder, RetryPath;
+            public readonly ReconnectBackoff ShareBackoff = new ReconnectBackoff();
+            public double RetryAfter;
             public RTCPeerConnection Connection;
             public RTCDataChannel Control, Pose;
             public readonly Queue<RTCIceCandidateInit> Ice = new Queue<RTCIceCandidateInit>();
@@ -224,13 +226,24 @@ namespace Sakura.Unity
         async Task SendModel(Peer peer)
         {
             if (peer.Closed || peer.Sending || peer.Control?.ReadyState != RTCDataChannelState.Open || !viewport.HasAvatar) return;
-            peer.Sending = true; string path = viewport.LoadedModelPath; string zip = Path.Combine(SakuraNativeCollabPackage.SessionFolder(peer.Session), "outgoing.zip");
+            string path = viewport.LoadedModelPath;
+            if (peer.RetryPath != path)
+            {
+                peer.RetryPath = path;
+                peer.ShareBackoff.Reset();
+                peer.RetryAfter = 0;
+            }
+            if (Time.realtimeSinceStartupAsDouble < peer.RetryAfter) return;
+            peer.Sending = true;
+            bool packageStarted = false;
+            string zip = Path.Combine(SakuraNativeCollabPackage.SessionFolder(peer.Session), "outgoing.zip");
             try
             {
                 var package = await backend.DownloadNativeCollabPackage(path, zip, peer.Lifetime.Token);
                 if (peer.Closed) return;
                 long size = new FileInfo(package.file).Length;
                 peer.Control.Send(new JObject { ["type"] = "package-start", ["size"] = size, ["entry"] = package.entry, ["name"] = package.name }.ToString(Formatting.None));
+                packageStarted = true;
                 using (var file = File.OpenRead(package.file))
                 {
                     var buffer = new byte[16 * 1024]; int count;
@@ -241,11 +254,27 @@ namespace Sakura.Unity
                         peer.Lifetime.Token.ThrowIfCancellationRequested(); peer.Control.Send(count == buffer.Length ? (byte[])buffer.Clone() : buffer.Take(count).ToArray());
                     }
                 }
-                peer.Control.Send("{\"type\":\"package-end\"}"); peer.ModelPath = path; Say("Selected model shared with " + peer.Id.Substring(0, Math.Min(8, peer.Id.Length)) + ".");
+                peer.Control.Send("{\"type\":\"package-end\"}"); peer.ModelPath = path; peer.ShareBackoff.Reset(); Say("Selected model shared with " + peer.Id.Substring(0, Math.Min(8, peer.Id.Length)) + ".");
             }
             catch (OperationCanceledException) { }
-            catch (Exception error) { if (!peer.Closed) Say("Model share failed. " + error.Message); }
-            finally { peer.Sending = false; if (File.Exists(zip)) File.Delete(zip); }
+            catch (Exception error)
+            {
+                if (peer.Closed) return;
+                if (packageStarted)
+                {
+                    RemovePeer(peer.Id);
+                    Say("Model share was interrupted. Rejoin the room to reconnect. " + error.Message);
+                    return;
+                }
+                bool retry = peer.ShareBackoff.TryNext(out float delay);
+                peer.RetryAfter = retry ? Time.realtimeSinceStartupAsDouble + delay : double.PositiveInfinity;
+                Say((retry ? "Model share failed. Sakura will retry. " : "Model share paused. Use Retry model share. ") + error.Message);
+            }
+            finally
+            {
+                peer.Sending = false;
+                try { File.Delete(zip); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
         }
         void ReceiveControl(Peer peer, byte[] bytes)
         {
@@ -281,26 +310,53 @@ namespace Sakura.Unity
         async Task ImportModel(Peer peer)
         {
             peer.Importing = true;
+            string activeFolder = peer.ModelFolder;
+            string modelFolder = Path.Combine(SakuraNativeCollabPackage.SessionFolder(peer.Session), Guid.NewGuid().ToString("N"));
+            string zip = peer.Zip;
+            GameObject owner = null;
+            VisualElement seat = null;
             try
             {
-                string folder = SakuraNativeCollabPackage.SessionFolder(peer.Session); string version = Guid.NewGuid().ToString("N"); string modelFolder = Path.Combine(folder, version);
-                Directory.CreateDirectory(modelFolder);
-                await Task.Run(() => SakuraNativeCollabPackage.Extract(peer.Zip, peer.Entry, modelFolder, peer.Lifetime.Token), peer.Lifetime.Token);
+                var token = peer.Lifetime.Token;
+                await Task.Run(() =>
+                {
+                    SakuraNativeCollabPackage.PruneModelVersions(peer.Session, activeFolder);
+                    SakuraNativeCollabPackage.Extract(zip, peer.Entry, modelFolder, token);
+                }, token);
                 if (peer.Closed) return;
-                var owner = new GameObject("Collab avatar " + peer.Id); owner.transform.SetParent(transform, false); owner.transform.localPosition = new Vector3(1000 + ++slot * 100, 1000, 1000);
+                owner = new GameObject("Collab avatar " + peer.Id); owner.transform.SetParent(transform, false); owner.transform.localPosition = new Vector3(1000 + ++slot * 100, 1000, 1000);
                 var remote = owner.AddComponent<SakuraAvatarViewport>();
-                var seat = new VisualElement(); seat.style.width = Length.Percent(48); seat.style.height = 260; seat.style.position = Position.Relative; seats?.Add(seat); remote.Attach(seat);
-                await remote.LoadModel(modelFolder, peer.Entry, peer.Lifetime.Token);
-                if (peer.Closed || !remote.HasAvatar) { Destroy(owner); seat.RemoveFromHierarchy(); throw new IOException(remote.LastImportError ?? "Remote avatar load was canceled."); }
-                if (peer.Owner != null) Destroy(peer.Owner); peer.Seat?.RemoveFromHierarchy(); peer.Owner = owner; peer.Viewport = remote; peer.Seat = seat;
+                seat = new VisualElement(); seat.style.width = Length.Percent(48); seat.style.height = 260; seat.style.position = Position.Relative; seats?.Add(seat); remote.Attach(seat);
+                await remote.LoadModel(modelFolder, peer.Entry, token);
+                if (peer.Closed || !remote.HasAvatar) throw new IOException(remote.LastImportError ?? "Remote avatar load was canceled.");
                 if (remote.Idle != null) remote.Idle.enabled = false; if (remote.Expressions != null) { remote.Expressions.SuspendHotkeys = true; remote.Expressions.enabled = false; }
-                var driver = remote.AvatarRoot.AddComponent<SakuraNativeCollabPose>(); driver.Initialize(remote.AvatarRoot); peer.Driver = driver;
+                var driver = remote.AvatarRoot.AddComponent<SakuraNativeCollabPose>(); driver.Initialize(remote.AvatarRoot);
                 var label = new Label(peer.Id.Substring(0, Math.Min(8, peer.Id.Length)) + " · " + peer.Name); label.style.position = Position.Absolute; label.style.bottom = 0; seat.Add(label);
+                if (peer.Owner != null) Destroy(peer.Owner); peer.Seat?.RemoveFromHierarchy();
+                peer.Owner = owner; peer.Viewport = remote; peer.Seat = seat; peer.ModelFolder = modelFolder; peer.Driver = driver;
+                owner = null; seat = null;
                 Say("Shared avatar loaded · " + Participants + " participants.");
             }
             catch (OperationCanceledException) { }
             catch (Exception error) { if (!peer.Closed) Say("Could not load shared avatar. " + error.Message); }
-            finally { peer.Importing = false; if (File.Exists(peer.Zip)) File.Delete(peer.Zip); }
+            finally
+            {
+                if (owner != null) Destroy(owner);
+                seat?.RemoveFromHierarchy();
+                await Task.Yield();
+                try
+                {
+                    string keep = peer.Closed ? null : peer.ModelFolder;
+                    await Task.Run(() =>
+                    {
+                        File.Delete(zip);
+                        SakuraNativeCollabPackage.PruneModelVersions(peer.Session, keep);
+                    });
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                finally { peer.Importing = false; }
+            }
         }
         void AddMessage(string speaker, string text) { shared.Add((speaker, text)); while (shared.Count > 12) shared.RemoveAt(0); Changed?.Invoke(); }
         public void SendSharedMessage(string text)
@@ -348,6 +404,14 @@ namespace Sakura.Unity
             var consent = new Toggle("Share my selected model files and live movement with each room participant"); owner.Add(consent);
             var status = new Label(Status); owner.Add(status);
             var connect = new Button(async () => { try { await ConnectAsync(relay.value, room.value, turn.value, user.value, password.value, consent.value); } catch (Exception error) { Say(error.Message); } }) { text = "Connect" }; owner.Add(connect);
+            owner.Add(new Button(() =>
+            {
+                foreach (var peer in peers.Values.Where(peer => !peer.Sending))
+                {
+                    peer.ShareBackoff.Reset();
+                    peer.RetryAfter = 0;
+                }
+            }) { text = "Retry model share" });
             owner.Add(new Button(Disconnect) { text = "Disconnect" });
             var sharedToggle = new Toggle("Receive shared messages") { value = ReceiveSharedMessages }; owner.Add(sharedToggle); sharedToggle.RegisterValueChangedCallback(change => { ReceiveSharedMessages = change.newValue; if (!change.newValue) shared.Clear(); Changed?.Invoke(); });
             var chat = new TextField("Message to collaborators") { maxLength = 500 }; owner.Add(chat); owner.Add(new Button(() => { try { SendSharedMessage(chat.value); chat.value = ""; } catch (Exception error) { Say(error.Message); } }) { text = "Send to room" });

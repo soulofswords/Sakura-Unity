@@ -49,7 +49,11 @@ namespace Sakura.Unity
         public event Action Changed;
         public event Action<string> PhoneModelRequested;
         public event Action<byte[]> PhoneCameraFrame;
-        public bool PhoneCameraActive { get; private set; }
+        public bool PhoneDesktopActive { get; private set; }
+        public bool PhoneCameraActive => CapturePhoneJpeg() != null;
+        private byte[] lastPhoneCamera;
+        private float lastPhoneCameraAt;
+        public byte[] CapturePhoneJpeg() => Time.unscaledTime - lastPhoneCameraAt < 5f ? lastPhoneCamera : null;
         private InputSource selectedSource = InputSource.Webcam;
         private string selectedCamera;
         SakuraBackend backend;
@@ -131,7 +135,12 @@ namespace Sakura.Unity
                 });
             }
         }
-        public void Calibrate() { rig?.Calibrate(sample); Notify("Neutral calibrated from the latest valid frame."); }
+        public void Calibrate()
+        {
+            bool calibrated = FaceDetected && rig != null && rig.TryCalibrate(sample);
+            Notify(calibrated ? "Neutral calibrated from the latest valid frame."
+                : "No usable face frame. Start tracking and face the camera before calibrating.");
+        }
         public void SetHandsTracking(bool enabled)
         {
             if (Hands == enabled) return;
@@ -171,6 +180,7 @@ namespace Sakura.Unity
                     {
                         var info = JObject.Parse(json);
                         phoneLinkEnabled = info.Value<bool>("enabled");
+                        if (!phoneLinkEnabled) UpdateDesktopSession(false);
                         PhoneDevices = info["devices"] as JArray ?? new JArray();
                         PhoneInfo = info.Value<bool>("enabled")
                             ? "Choose this PC in Sakura Mobile: " + (info.Value<string>("name") ?? Environment.MachineName)
@@ -218,13 +228,20 @@ namespace Sakura.Unity
         }
         public void StartSelectedTracking(string cameraDevice)
         {
+            var source = Source == InputSource.Off ? selectedSource : Source;
+            if (source == InputSource.Cursor || source == InputSource.NvidiaExpressionApp || source == InputSource.VBridger)
+            {
+                if (Source == InputSource.Off) SetSource(source);
+                return;
+            }
             if (cameraDevice == "Sakura Mobile")
             {
                 if (Source != InputSource.Phone) SetSource(InputSource.Phone);
                 StartTracking();
                 return;
             }
-            if (Source == InputSource.Off || Source == InputSource.Phone) SetSource(InputSource.Webcam);
+            if (Source == InputSource.Off || Source == InputSource.Phone)
+                SetSource(source == InputSource.NvidiaAR ? InputSource.NvidiaAR : InputSource.Webcam);
             StartCamera(cameraDevice);
         }
         public void StartCamera(string device)
@@ -307,7 +324,9 @@ namespace Sakura.Unity
             }
             if (rig != null)
             {
-                rig.Active = Source != InputSource.Off && (Source != InputSource.Phone || phoneTrackingEnabled);
+                bool active = Source != InputSource.Off && (Source != InputSource.Phone || (phoneTrackingEnabled && FaceDetected));
+                if (rig.Active && !active && Source == InputSource.Phone) rig.ResetTracking(preserveCalibration: phoneTrackingEnabled);
+                rig.Active = active;
                 if (viewport.Idle != null) viewport.Idle.MotionOwned = rig.Active || GetComponent<SakuraAvatarActions>()?.Active == true;
             }
             if (Source != InputSource.Phone) PollPhoneCommands();
@@ -337,6 +356,7 @@ namespace Sakura.Unity
                     var data = JObject.Parse(json);
                     if (Source == InputSource.Phone)
                     {
+                        UpdateDesktopSession(data.Value<bool>("desktop_active"));
                         foreach (var command in (data["commands"] as JArray ?? new JArray()).OfType<JObject>()) PhoneCommand(command);
                         if (phoneTrackingEnabled && data["frame"] is JObject frame) Receive(frame);
                         if (data["camera"] is JObject phoneCamera && phoneCamera["image"] is JValue imageToken) ReceivePhoneCamera(imageToken.Value<string>());
@@ -360,14 +380,24 @@ namespace Sakura.Unity
                 try
                 {
                     var data = JObject.Parse(json);
+                    UpdateDesktopSession(data.Value<bool>("desktop_active"));
                     foreach (var command in (data["commands"] as JArray ?? new JArray()).OfType<JObject>()) PhoneCommand(command);
+                    if (data["camera"] is JObject phoneCamera && phoneCamera["image"] is JValue image)
+                        ReceivePhoneCamera(image.Value<string>());
                 }
                 catch (Exception exception) { Notify("Invalid phone command response: " + exception.Message); }
             });
         }
+        void UpdateDesktopSession(bool active)
+        {
+            if (PhoneDesktopActive == active) return;
+            PhoneDesktopActive = active;
+            Notify(active ? "A paired phone is controlling this PC" : "Phone desktop control ended");
+        }
         void PhoneCommand(JObject command)
         {
             string kind = command.Value<string>("type");
+            if (kind == "desktop-session") return;
             if (kind == "phone-reply")
             {
                 backend?.ReceivePhoneReply(command.Value<string>("text"));
@@ -382,12 +412,12 @@ namespace Sakura.Unity
             }
             if (kind == "camera-start")
             {
-                phoneTrackingEnabled = false; PhoneCameraActive = true; sample = null; rig?.Accept(null); StopCamera();
+                phoneTrackingEnabled = false; lastPhoneCamera = null; sample = null; rig?.Accept(null); StopCamera();
                 Notify("Phone camera viewing started · object only · face tracking off"); Changed?.Invoke(); return;
             }
             if (kind == "camera-stop")
             {
-                PhoneCameraActive = false; Notify("Phone camera viewing stopped"); Changed?.Invoke(); return;
+                lastPhoneCamera = null; Notify("Phone camera viewing stopped"); Changed?.Invoke(); return;
             }
             bool? trackingState = PhoneTrackingStateForCommand(kind);
             if (trackingState.HasValue)
@@ -456,6 +486,8 @@ namespace Sakura.Unity
             {
                 byte[] jpeg = Convert.FromBase64String(base64);
                 if (jpeg.Length < 4 || jpeg[0] != 0xff || jpeg[1] != 0xd8 || jpeg[2] != 0xff) return;
+                lastPhoneCamera = jpeg;
+                lastPhoneCameraAt = Time.unscaledTime;
                 PhoneCameraFrame?.Invoke(jpeg);
             }
             catch (FormatException) { }
@@ -558,10 +590,18 @@ namespace Sakura.Unity
             // MediaPipe is right handed; Unity mirrors the Z axis.
             result = Quaternion.LookRotation(new Vector3(-forward.x, -forward.y, forward.z), new Vector3(up.x, up.y, -up.z)); return true;
         }
-        public void Calibrate(JObject value) { calibrated = FaceRotation(value?["face"] as JObject, out neutral); }
-        public void ResetTracking()
+        public bool TryCalibrate(JObject value)
         {
-            frame = null; cursor = Vector2.zero; calibrated = false; smooth = Quaternion.identity;
+            if (!FaceRotation(value?["face"] as JObject, out var rotation)) return false;
+            neutral = rotation;
+            calibrated = true;
+            return true;
+        }
+        public void ResetTracking(bool preserveCalibration = false)
+        {
+            frame = null; cursor = Vector2.zero;
+            if (!preserveCalibration) calibrated = false;
+            smooth = Quaternion.identity;
             foreach (var item in writes) if (item.Key != null) item.Key.localRotation = rest[item.Key]; writes.Clear();
             foreach (var name in previousScores) Morph(name, 0); previousScores.Clear(); smoothedScores.Clear();
             if (cubism != null) foreach (var parameter in parameterRest) parameter.Key.Value = parameter.Value;

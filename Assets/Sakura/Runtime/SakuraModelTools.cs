@@ -278,12 +278,23 @@ namespace Sakura.Unity
             Finite(value.r); Finite(value.g); Finite(value.b); Finite(value.a);
             if (value.r < 0 || value.r > 1 || value.g < 0 || value.g > 1 || value.b < 0 || value.b > 1 || value.a < 0 || value.a > 1) throw new ArgumentException("Color channels must be between 0 and 1.");
         }
-        public void SetColor(int index, Color color, float strength)
+        public void SetColor(int index, Color color, float strength) => SetColors(new[] { index }, color, strength);
+        public void SetColors(IReadOnlyList<int> indices, Color color, float strength)
         {
-            CheckColor(color); Finite(strength); var part = parts[index];
-            Color previousColor = part.Settings.color; float previousStrength = part.Settings.strength;
-            try { part.Settings.color = color; part.Settings.strength = Mathf.Clamp01(strength); ApplyPart(part); Save(); }
-            catch { part.Settings.color = previousColor; part.Settings.strength = previousStrength; ApplyPart(part); throw; }
+            CheckColor(color); Finite(strength);
+            var previous = indices.Select(index => parts[index]).Select(part => (part, part.Settings.color, part.Settings.strength)).ToArray();
+            try
+            {
+                foreach (var (part, _, _) in previous)
+                { part.Settings.color = color; part.Settings.strength = Mathf.Clamp01(strength); ApplyPart(part); }
+                Save();
+            }
+            catch
+            {
+                foreach (var (part, oldColor, oldStrength) in previous)
+                { part.Settings.color = oldColor; part.Settings.strength = oldStrength; ApplyPart(part); }
+                throw;
+            }
         }
         public void RestoreColor(int index) => SetColor(index, Color.white, 0);
         public int TintArtMeshes(IEnumerable<string> names, Color color)

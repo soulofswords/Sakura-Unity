@@ -38,8 +38,11 @@ namespace Sakura.Unity
         public static bool AutomaticAllowed(bool enabled, bool cameraMouth, bool manualMouth) => enabled && !cameraMouth && !manualMouth;
         public static bool AutomaticMouthName(string name)
         {
-            string value = (name ?? "").Replace("Parameter · ", "").Trim().ToLowerInvariant();
-            return value == "aa" || value == "あ" || value == "a" || value == "parammouthopeny" || value == "jawopen" || value == "mouthopen";
+            string value = (name ?? "").Trim().ToLowerInvariant();
+            if (value.StartsWith("parameter · ", StringComparison.Ordinal)) value = value.Substring("parameter · ".Length);
+            value = value.Replace("_", "").Replace(" ", "").Replace("-", "").Replace(".", "");
+            return value is "aa" or "あ" or "a" or "parammouthopeny" or "jawopen" or "mouthopen"
+                or "moutha" or "mouthaa" or "fclmtha" or "vrcvaa" or "口あ";
         }
         public static bool MouthName(string name)
         {
@@ -72,14 +75,15 @@ namespace Sakura.Unity
             bool manual = false;
             if (expressions != null)
                 foreach (var entry in expressions.Entries) if ((entry.Active || entry.PreviewUntil > Time.unscaledTime) && MouthName(entry.Name)) { manual = true; break; }
-            bool camera = tracking != null && tracking.Mouth && tracking.Source != SakuraTracking.InputSource.Off && tracking.Source != SakuraTracking.InputSource.Cursor;
+            bool camera = tracking != null && tracking.Mouth && tracking.FaceDetected;
             if (!AutomaticAllowed(settings.enabled, camera, manual))
             { level = 0; rig.Release(camera); return; }
             var changer = GetComponent<SakuraVoiceChanger>();
-            AudioSource source = changer?.PlaybackSource != null && changer.PlaybackSource.isPlaying ? changer.PlaybackSource : voice?.SpeechSource;
-            float rms = 0;
-            if (source != null && source.isPlaying)
-            { source.GetOutputData(samples, 0); rms = SakuraVoice.Rms(samples); }
+            AudioSource converted = changer?.PlaybackSource;
+            float rms;
+            if (converted != null && converted.isPlaying)
+            { converted.GetOutputData(samples, 0); rms = SakuraVoice.Rms(samples); }
+            else rms = voice?.PlaybackRms() ?? 0;
             level = Envelope(level, rms, settings.gain, settings.cutoff, settings.smoothing, Time.unscaledDeltaTime);
             rig.Select(settings.mapping);
         }
@@ -118,19 +122,28 @@ namespace Sakura.Unity
         private SakuraLipSync owner;
         private SakuraAvatarExpressions expressions;
         private SakuraAvatarExpressions.Entry target;
+        private string selectedMapping;
         private bool applied;
-        private bool live2D, vrm;
+#if SAKURA_PREVIEW_VERIFY
+        internal bool AppliedForVerification => applied;
+#endif
+        private bool live2D;
+        private UniVRM10.Vrm10Instance vrm;
         public bool HasUpdateController { get; set; }
         public int ExecutionOrder => 880;
         public bool NeedsUpdateOnEditing => false;
         public void Initialize(SakuraLipSync source, SakuraAvatarExpressions controller)
         {
             Release(false); owner = source; expressions = controller;
-            live2D = GetComponent<CubismModel>() != null; vrm = GetComponent<UniVRM10.Vrm10Instance>() != null;
+            selectedMapping = null;
+            live2D = GetComponent<CubismModel>() != null; vrm = GetComponent<UniVRM10.Vrm10Instance>();
             var updates = GetComponent<CubismUpdateController>(); HasUpdateController = updates != null; updates?.Refresh();
         }
         public void Select(string mapping)
         {
+            mapping ??= "";
+            if (selectedMapping == mapping) return;
+            selectedMapping = mapping;
             SakuraAvatarExpressions.Entry selected = null;
             if (expressions != null && mapping != "none")
                 foreach (var entry in expressions.Entries)
@@ -148,9 +161,10 @@ namespace Sakura.Unity
             if (owner.Level <= .0001f) { Release(false); return; }
             target.Apply(owner.Level); applied = true;
         }
-        private void Update() { if (vrm) Apply(); }
+        private bool VrmUpdatesEarly => vrm != null && vrm.UpdateType == UniVRM10.Vrm10Instance.UpdateTypes.Update;
+        private void Update() { if (VrmUpdatesEarly) Apply(); }
         public void OnLateUpdate() { if (isActiveAndEnabled && live2D) Apply(); }
-        private void LateUpdate() { if (!live2D && !vrm) Apply(); else if (live2D && !HasUpdateController) OnLateUpdate(); }
+        private void LateUpdate() { if (!live2D && !VrmUpdatesEarly) Apply(); else if (live2D && !HasUpdateController) OnLateUpdate(); }
         private void OnDisable() { Release(false); }
     }
 }

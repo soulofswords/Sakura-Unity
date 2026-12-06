@@ -100,6 +100,7 @@ namespace Sakura.Unity
             tracking.Changed += Refresh; tracking.PhoneCameraFrame += ShowPhoneCamera;
             owner.RegisterCallback<DetachFromPanelEvent>(_ => { timer?.Pause(); tracking.Changed -= Refresh; tracking.PhoneCameraFrame -= ShowPhoneCamera; if (phoneTexture != null) UnityEngine.Object.Destroy(phoneTexture); });
             timer = owner.schedule.Execute(IdleComment).Every(60000);
+            owner.schedule.Execute(() => phoneHost.style.display = tracking.PhoneCameraActive ? DisplayStyle.Flex : DisplayStyle.None).Every(1000);
             Refresh();
         }
 
@@ -147,15 +148,19 @@ namespace Sakura.Unity
         private void LookNow()
         {
             if (backend.Mode != "Companion") { status.text = "Camera observations are available in Companion mode."; return; }
-            if (!tracking.CameraActive && objectMode) SetAccess(true);
-            byte[] jpeg = tracking.CaptureJpeg();
+            byte[] jpeg = tracking.CapturePhoneJpeg();
+            if (jpeg == null)
+            {
+                if (!tracking.CameraActive && objectMode) SetAccess(true);
+                jpeg = tracking.CaptureJpeg();
+            }
             if (jpeg == null) { status.text = "Camera has not produced a frame yet. Wait a moment, then try again."; return; }
             status.text = "Sakura is looking…";
             backend.SendCameraReaction(jpeg, (reply, error) =>
             {
                 if (owner.panel == null) return;
                 status.text = error ?? "Camera observation ready.";
-            });
+            }, "What object or scene can you see? Describe the clearest visible details.");
         }
 
         private void IdleComment()

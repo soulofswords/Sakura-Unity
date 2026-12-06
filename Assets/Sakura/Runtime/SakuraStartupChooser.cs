@@ -33,23 +33,25 @@ namespace Sakura.Unity
         private IVisualElementScheduledItem localPoll;
         private readonly List<JObject> localModels = new List<JObject>();
         private bool busy, closed, localReady, languageSelected;
+        private readonly bool quitOnClose;
         private float layoutScale = 1f;
         private bool? savedCloudKey;
         private string savedProvider = "gemini";
         private string savedLocalModel = "";
+        private string savedLocalFolder = "";
         private string localModel = "";
 
-        public static void Attach(SakuraStudio studio, SakuraBackend backend, Action completed = null)
+        public static void Attach(SakuraStudio studio, SakuraBackend backend, Action completed = null, bool quitOnClose = true)
         {
             if (studio == null || backend == null) return;
             var root = studio.GetComponent<UIDocument>()?.rootVisualElement;
             if (root == null || root.Q("startup-chooser") != null) return;
-            new SakuraStartupChooser(studio, backend, root, completed);
+            new SakuraStartupChooser(studio, backend, root, completed, quitOnClose);
         }
 
-        private SakuraStartupChooser(SakuraStudio studio, SakuraBackend backend, VisualElement root, Action completed)
+        private SakuraStartupChooser(SakuraStudio studio, SakuraBackend backend, VisualElement root, Action completed, bool quitOnClose)
         {
-            this.studio = studio; this.backend = backend; this.completed = completed;
+            this.studio = studio; this.backend = backend; this.completed = completed; this.quitOnClose = quitOnClose;
             SakuraLocalization.SetLanguage(PlayerPrefs.GetString("sakura.ui.language", SakuraLocalization.Language));
             overlay = new VisualElement { name = "startup-chooser" };
             overlay.AddToClassList("startup-chooser");
@@ -60,9 +62,9 @@ namespace Sakura.Unity
             layoutScale = SakuraWindow.StartupChooserScale(workArea);
             var card = new VisualElement { name = "startup-card" };
             card.AddToClassList("startup-card");
-            card.style.width = SakuraWindow.StartupDesignWidth * layoutScale;
-            card.style.height = SakuraWindow.StartupDesignHeight * layoutScale;
             overlay.Add(card);
+            card.AddToClassList("startup-entering");
+            card.schedule.Execute(() => card.RemoveFromClassList("startup-entering")).StartingIn(24);
 
             // Keep the same layout and allow shorter displays to scroll to the footer.
             var scroll = new ScrollView(ScrollViewMode.Vertical);
@@ -74,7 +76,11 @@ namespace Sakura.Unity
             card.Add(scroll);
             body = scroll.contentContainer;
             body.AddToClassList("startup-body");
-            body.style.width = Length.Percent(100); body.style.height = SakuraWindow.StartupBodyHeight * layoutScale; body.style.flexShrink = 0;
+            body.style.width = Length.Percent(100);
+            body.style.height = SakuraWindow.StartupBodyHeight * layoutScale;
+            body.style.flexShrink = 0;
+            scroll.contentViewport.RegisterCallback<GeometryChangedEvent>(evt =>
+                body.style.height = Mathf.Max(SakuraWindow.StartupBodyHeight * layoutScale, evt.newRect.height));
 
             var logo = new Image { image = Resources.Load<Texture2D>("Sakura/CompanionLogo"), pickingMode = PickingMode.Ignore };
             logo.AddToClassList("startup-logo"); body.Add(logo); Place(logo, 32, 14, 22, 22);
@@ -102,7 +108,16 @@ namespace Sakura.Unity
 
             var eyebrow = LocalizedLabel("startup.eyebrow", "CHOOSE YOUR EXPERIENCE", "startup-eyebrow"); body.Add(eyebrow); Place(eyebrow, 32, 59, 500, 23);
             var title = LocalizedLabel("startup.title", "Welcome to Sakura", "startup-title"); body.Add(title); Place(title, 30, 86, 555, 48);
-            var subtitle = LocalizedLabel("startup.subtitle", "One companion. Three ways to connect.", "startup-subtitle"); body.Add(subtitle); Place(subtitle, 33, 137, 550, 26);
+            var subtitle = LocalizedLabel("startup.subtitle", "Choose how you want to use Sakura.", "startup-subtitle"); body.Add(subtitle); Place(subtitle, 33, 137, 342, 26);
+            var sample = LocalizedButton("startup.trySample", "Try sample avatar", () =>
+            {
+                if (busy || closed) return;
+                Close();
+                _ = studio.TrySampleAvatar();
+            });
+            sample.AddToClassList("startup-provider");
+            body.Add(sample);
+            Place(sample, 390, 136, 198, 30);
 
             var keyLabel = LocalizedLabel("startup.apiKeyLabel", "CLOUD API KEY", "startup-key-label"); body.Add(keyLabel); Place(keyLabel, 32, 183, 230, 22);
             providerField = new DropdownField(ProviderLabelsForUi(), 0) { name = "startup-provider" };
@@ -125,11 +140,15 @@ namespace Sakura.Unity
             LocalizePlaceholder(modelField, "startup.modelPlaceholder", "Model ID (optional)");
             body.Add(modelField); Place(modelField, 393, 255, 195, 30);
 
-            status = new Label(); status.AddToClassList("startup-status"); body.Add(status); Place(status, 32, 282, 556, 12);
+            status = new Label { name = "startup-status" }; status.AddToClassList("startup-status"); body.Add(status); Place(status, 32, 282, 556, 12);
+            keyField.RegisterValueChangedCallback(_ => RefreshProviderHint(true));
+            providerField.RegisterValueChangedCallback(_ => RefreshProviderHint(true));
+            modelField.RegisterValueChangedCallback(_ => status.text = "");
+            localized.Add(() => RefreshProviderHint(false));
 
-            AddMode(body, 0, "Cloud API", "Cloud AI companion · Use your API key", "CLOUD", "startup-cloud", "#61e1eb", () => Choose("cloud"));
-            AddMode(body, 1, "Local LLM", "On-device AI companion · Run on this PC", "LOCAL", "startup-local", "#b499ff", () => Choose("local"));
-            AddMode(body, 2, "VTuber", "Face + hand tracking · No AI models loaded", "TRACKING", "startup-vtuber", "#f590c4", () => Choose("vtuber"));
+            AddMode(body, 0, "Chat with cloud AI", "Use an API key from your AI provider", "startup-cloud", "#61e1eb", () => Choose("cloud"));
+            AddMode(body, 1, "Chat with AI on this PC", "Use an installed model or download one", "startup-local", "#b499ff", () => Choose("local"));
+            AddMode(body, 2, "Use my avatar for streaming", "Track your face and hands without AI chat", "startup-vtuber", "#f590c4", () => Choose("vtuber"));
 
             var footer = LocalizedLabel("startup.footer", "This app is currently under development.\nYour feedback is most important.", "startup-footer"); body.Add(footer); Place(footer, 33, 552, 550, 44);
             var discord = LocalizedButton("startup.discord", "Join my Discord and DM me", () => Application.OpenURL("https://discord.gg/kgxeMRFWDw"));
@@ -152,6 +171,7 @@ namespace Sakura.Unity
                     string provider = settings.Value<string>("llm_provider") ?? "gemini";
                     savedProvider = provider == "ollama" ? settings.Value<string>("last_cloud_provider") ?? "gemini" : provider;
                     savedLocalModel = settings.Value<string>("ollama_model") ?? "";
+                    savedLocalFolder = settings.Value<string>("ollama_models_folder") ?? "";
                     studio.ApplyTheme(settings.Value<string>("ui_theme") ?? "system");
                     string savedLanguage = settings.Value<string>("ui_language");
                     if (!languageSelected && !string.IsNullOrWhiteSpace(savedLanguage)) ApplyUiLanguage(savedLanguage);
@@ -160,10 +180,11 @@ namespace Sakura.Unity
             });
         }
 
-        private void AddMode(VisualElement parent, int index, string title, string description, string tag, string iconName, string accent, Action action)
+        private void AddMode(VisualElement parent, int index, string title, string description, string iconName, string accent, Action action)
         {
             var card = new Button(action) { name = "startup-mode-" + index, text = "" };
             card.AddToClassList("startup-mode");
+            card.AddToClassList(SakuraUiImpact.PressClass);
             card.AddToClassList(index == 0 ? "startup-mode-cloud" : index == 1 ? "startup-mode-local" : "startup-mode-vtuber");
             parent.Add(card); Place(card, 32, 295 + index * 80, 556, 76);
             cards.Add(card);
@@ -184,14 +205,13 @@ namespace Sakura.Unity
             var heading = LocalizedLabel("startup.mode." + modeKey + ".title", title, "startup-mode-title"); copy.Add(heading);
             var detail = LocalizedLabel("startup.mode." + modeKey + ".description", description, "startup-mode-description"); copy.Add(detail);
 
-            var tagLabel = LocalizedLabel("startup.mode." + modeKey + ".tag", tag, "startup-mode-tag"); card.Add(tagLabel);
             var arrow = new Label("›"); arrow.AddToClassList("startup-mode-arrow"); card.Add(arrow);
         }
 
         private void Place(VisualElement element, float left, float top, float width, float height)
         {
             element.style.position = Position.Absolute;
-            element.style.left = Length.Percent(left / 618 * 100); element.style.top = top * layoutScale;
+            element.style.left = Length.Percent(left / 618 * 100); element.style.top = Length.Percent(top / SakuraWindow.StartupBodyHeight * 100);
             element.style.width = Length.Percent(width / 618 * 100); element.style.height = height * layoutScale;
             element.style.marginLeft = 0; element.style.marginRight = 0;
             element.style.marginTop = 0; element.style.marginBottom = 0;
@@ -342,10 +362,10 @@ namespace Sakura.Unity
             {
                 if (provider == "auto" && key.Length > 0)
                 {
-                    provider = DetectProvider(key);
+                    provider = SakuraCloudKey.DetectProvider(key);
                     if (provider == null)
                     {
-                        Fail(SakuraLocalization.L("startup.error.ambiguousKey", "Ambiguous key. Select its provider above."));
+                        RefreshProviderHint(true);
                         return;
                     }
                 }
@@ -392,7 +412,6 @@ namespace Sakura.Unity
                 }
                 Close();
                 studio.SwitchMode(mode == "vtuber" ? "VTuber" : "Companion");
-                if (mode != "vtuber") backend.BeginStartupGreeting();
                 completed?.Invoke();
             });
         }
@@ -400,7 +419,7 @@ namespace Sakura.Unity
         private void CheckLocalModels()
         {
             status.text = SakuraLocalization.L("startup.checkingModels", "Checking installed local models…");
-            backend.Api("/api/ollama/models", new JObject { ["folder"] = "" }.ToString(Newtonsoft.Json.Formatting.None), (json, error) =>
+            backend.Api("/api/ollama/models", new JObject { ["folder"] = savedLocalFolder }.ToString(Newtonsoft.Json.Formatting.None), (json, error) =>
             {
                 if (closed || busy) return;
                 if (error == null)
@@ -520,23 +539,22 @@ namespace Sakura.Unity
             status.text = "";
         }
 
-        private static string DetectProvider(string key)
+        private void RefreshProviderHint(bool clearStatus)
         {
-            if (key.StartsWith("AIza", StringComparison.Ordinal)) return "gemini";
-            if (key.StartsWith("sk-ant-", StringComparison.Ordinal)) return "anthropic";
-            if (key.StartsWith("sk-or-", StringComparison.Ordinal)) return "openrouter";
-            if (key.StartsWith("sk-proj-", StringComparison.Ordinal) || key.StartsWith("sk-svcacct-", StringComparison.Ordinal)) return "openai";
-            if (key.StartsWith("gsk_", StringComparison.Ordinal)) return "groq";
-            if (key.StartsWith("xai-", StringComparison.Ordinal)) return "xai";
-            return null;
+            if (clearStatus) status.text = "";
+            string key = (keyField.value ?? "").Trim();
+            bool detecting = providerField.index == 0 && key.Length > 0;
+            string detected = detecting ? SakuraCloudKey.DetectProvider(key) : null;
+            bool unknown = detecting && detected == null;
+            keyHint.EnableInClassList("startup-error", unknown);
+            keyHint.text = unknown
+                ? SakuraLocalization.L("startup.error.ambiguousKey", "Choose the provider that issued this key.")
+                : detected == null
+                    ? SakuraLocalization.L("startup.keyHint", "Blank keeps saved key. Model ID (optional):")
+                    : string.Format(SakuraLocalization.L("startup.provider.detected", "Detected provider: {0}."), providerField.choices[Array.IndexOf(ProviderIds, detected)]);
         }
 
-        private void Fail(string message)
-        {
-            status.text = message;
-            keyHint.text = message;
-            keyHint.AddToClassList("startup-error");
-        }
+        private void Fail(string message) => status.text = message;
 
         private void SetEnabled(bool value)
         {
@@ -556,9 +574,12 @@ namespace Sakura.Unity
         private void Quit()
         {
             if (closed) return;
+            if (quitOnClose && !Application.isEditor)
+            {
+                studio.GetComponent<SakuraWindow>().RequestQuit();
+                return;
+            }
             Close();
-            if (Application.isEditor) return;
-            Application.Quit();
         }
     }
 }

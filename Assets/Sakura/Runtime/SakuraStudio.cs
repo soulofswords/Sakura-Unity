@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
+using FontAsset = UnityEngine.TextCore.Text.FontAsset;
 
 namespace Sakura.Unity
 {
@@ -21,7 +23,16 @@ namespace Sakura.Unity
         private Label badge, heading, status, stageMessage;
         private Label panelEdition;
         private Label captureStatus;
+        private VisualElement captureIndicator;
+        private SakuraScreenFeatures screenFeatures;
+        private static FontAsset pmxCommentFont;
         private VisualElement footer, chatPanel;
+        private TextField chatInput;
+        private Button meetingIndicator;
+        private VisualElement commandPalette;
+        private InputAction commandShortcut;
+        private const string LastWorkingMode = "sakura.last-working-mode";
+        private bool setupCompleted;
         private ScrollView messages;
         private VisualElement typingIndicator;
         private VisualElement[] typingDots;
@@ -45,8 +56,7 @@ namespace Sakura.Unity
         private Image settingsGear;
         private VisualElement splash, splashFill, voiceModal;
         private Image splashLogo;
-        private Label voiceMessage, voiceError;
-        private Button voiceClose;
+        private Label voiceMessage;
         private bool splashDismissed, voicePrepStarted;
         private IVisualElementScheduledItem splashAnimation, voicePoll;
         private Button microphoneButton;
@@ -54,15 +64,23 @@ namespace Sakura.Unity
         private Button positionLockButton, handsButton, hideControlsButton;
         private Label dockHoverLabel;
         private CharacterEntry[] catalog = Array.Empty<CharacterEntry>();
+        private SakuraLocalPreviews thumbnailWorker;
         private string format = "PMX", search = "";
         private bool lightTheme;
         private bool vtuberEdition;
         private bool initialCatalog = true;
         private bool propsLibrary;
         private float chatExpandedHeight = 520;
-        private int replyVisualRevision;
-        private bool historyLoaded;
-        private int panelAnimation, chromeAnimation;
+        private bool historyLoaded, historyLoading, catalogFailed;
+        private float nextHistoryLoad, splashDeadline;
+        private VisualElement serviceRecovery;
+        private Label serviceRecoveryText;
+        private Button serviceRetry;
+        private string recoveryKey;
+        private IVisualElementScheduledItem panelMotion, chromeMotion;
+        private bool panelClosing;
+        private float chromeVisibility = 1f;
+        private bool MotionAllowed => output?.LowPower != true && output?.CaptureActive != true;
         private InputAction hideShortcut, transparencyShortcut;
         private readonly Dictionary<string, Button> navigation = new Dictionary<string, Button>();
         private readonly Dictionary<Button, Texture2D[]> pictureIconVariants = new Dictionary<Button, Texture2D[]>();
@@ -72,7 +90,7 @@ namespace Sakura.Unity
 
         private void OnEnable()
         {
-            if (Application.platform == RuntimePlatform.Android)
+            if (Application.platform == RuntimePlatform.Android || Application.platform == RuntimePlatform.IPhonePlayer)
             {
                 enabled = false;
                 gameObject.AddComponent<SakuraMobile>();
@@ -105,16 +123,22 @@ namespace Sakura.Unity
             root.style.unityFontDefinition = FontDefinition.FromFont(Resources.Load<Font>("Sakura/Fonts/DMSans") ?? Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"));
             var sheet = Resources.Load<StyleSheet>("Sakura/Studio");
             if (sheet != null) root.styleSheets.Add(sheet);
+            var skin = Resources.Load<StyleSheet>("Sakura/SakugaStudio");
+            if (skin != null) root.styleSheets.Add(skin);
             backend = GetComponent<SakuraBackend>() ?? gameObject.AddComponent<SakuraBackend>();
             vtuberEdition = SakuraInstances.IsVtuber;
             backend.VtuberEdition = vtuberEdition;
             backend.CatalogReceived += ReceiveCatalog;
+            backend.CachedCatalogReceived += DisplayCatalog;
+            backend.CatalogFailed += HandleCatalogFailure;
             backend.StatusChanged += SetStatus;
             backend.ReplyReceived += ReceiveReply;
+            backend.StartupGreetingReceived += ReceiveStartupGreeting;
             backend.AwaitingReplyChanged += SetTyping;
             backend.ModelImported += ReceiveImportedModel;
             voice = GetComponent<SakuraVoice>() ?? gameObject.AddComponent<SakuraVoice>();
-            voice.TranscriptReceived += ReceiveTranscript;
+            voice.TranscriptReceived += ReceiveUserMessage;
+            voice.DictationReceived += ReceiveDictation;
             voice.StatusChanged += SetStatus;
             voice.ListeningChanged += UpdateMicrophone;
             liveChat = GetComponent<SakuraLiveChat>() ?? gameObject.AddComponent<SakuraLiveChat>();
@@ -157,12 +181,17 @@ namespace Sakura.Unity
             // builds skip both so automated checks still enter the Studio directly.
             string[] arguments = Environment.GetCommandLineArgs();
             bool verification = arguments.Any(argument => argument == "--sakura-verify" || argument == "--sakura-verify-hold");
+            bool windowsStartup = arguments.Contains(SakuraWindow.WindowsStartupArgument);
+            string resumeMode = ResumeMode(PlayerPrefs.GetString(LastWorkingMode, ""), windowsStartup);
+            setupCompleted = resumeMode != null;
             if (!Application.isEditor && !verification && !vtuberEdition)
-                SakuraStartupChooser.Attach(this, backend, () => SakuraSetupGuide.Attach(this, root));
+            {
+                if (setupCompleted) SwitchMode(resumeMode, remember: !windowsStartup);
+                else SakuraStartupChooser.Attach(this, backend, CompleteStartupSetup);
+            }
             else if (!vtuberEdition)
             {
                 SakuraSetupGuide.Attach(this, root);
-                backend.BeginStartupGreeting();
             }
         }
 
@@ -179,6 +208,28 @@ namespace Sakura.Unity
             Label("Sakura", "brand", header);
             badge = Label(CurrentMode.ToUpperInvariant(), "badge", header);
             var spacer = Element("spacer", header);
+            var help = LocalizedButton("guide.help", "Help", OpenSetupGuide, header);
+            help.name = "setup-help";
+            LocalizeTooltip(help, "guide.title", "Setup guide");
+            var commands = Button("Commands", ToggleCommandPalette, header);
+            commands.tooltip = "Find a Sakura command · Ctrl+K";
+            // UI Toolkit key events require a focused element, but the avatar is not focusable.
+            commandShortcut = new InputAction(type: InputActionType.Button);
+            commandShortcut.AddCompositeBinding("ButtonWithOneModifier")
+                .With("Modifier", "<Keyboard>/ctrl").With("Button", "<Keyboard>/k");
+            commandShortcut.performed += _ =>
+            {
+                if (Application.isFocused && Keyboard.current?.altKey.isPressed != true &&
+                    Keyboard.current?.shiftKey.isPressed != true &&
+                    root.Q("startup-chooser") == null && !ControlsHidden)
+                    ToggleCommandPalette();
+            };
+            commandShortcut.Enable();
+            var remoteStop = Button("Stop phone control", () => tracking.PhoneLink("{\"stop_desktop\":true}"), header);
+            remoteStop.style.display = DisplayStyle.None;
+            remoteStop.schedule.Execute(() => remoteStop.style.display = tracking.PhoneDesktopActive ? DisplayStyle.Flex : DisplayStyle.None).Every(300);
+            meetingIndicator = Button("● Meeting", () => ShowPanel("Voice & speech"), header);
+            meetingIndicator.style.display = DisplayStyle.None;
             var windows = Element("window-controls", header);
             var minimize = Button("—", () =>
             {
@@ -190,9 +241,20 @@ namespace Sakura.Unity
                 }
                 nativeWindow.Minimize(compact);
             }, windows);
+            minimize.AddToClassList("window-button");
             LocalizeTooltip(minimize, "studio.minimize", "Minimize");
-            Button("□", nativeWindow.Maximize, windows);
-            Button("×", () => { if (Application.isEditor) SetStatus("Use Unity’s Play button to leave the preview."); else Application.Quit(); }, windows);
+            var resize = Button("□", nativeWindow.Maximize, windows);
+            resize.AddToClassList("window-button");
+            void UpdateResizeTooltip() => resize.tooltip = nativeWindow.IsMaximized
+                ? SakuraLocalization.L("studio.restoreWindow", "Restore")
+                : SakuraLocalization.L("studio.maximizeWindow", "Maximize");
+            BindLocalization(resize, UpdateResizeTooltip);
+            resize.RegisterCallback<PointerEnterEvent>(_ => UpdateResizeTooltip());
+            resize.clicked += UpdateResizeTooltip;
+            var close = Button("×", () => { if (Application.isEditor) SetStatus("Use Unity’s Play button to leave the preview."); else nativeWindow.RequestQuit(); }, windows);
+            close.AddToClassList("window-button");
+            close.AddToClassList("window-close");
+            LocalizeTooltip(close, "studio.closeWindow", "Close");
 
             var workspace = Element("workspace", root);
             companionCaptions = PlayerPrefs.GetInt("sakura.companion.captions", 0) == 1;
@@ -210,8 +272,7 @@ namespace Sakura.Unity
             viewport = GetComponent<SakuraAvatarViewport>() ?? gameObject.AddComponent<SakuraAvatarViewport>();
             viewport.Attach(stage);
             string startupModel = PlayerPrefs.GetString("sakura-selected-model", "");
-            if (!SakuraInstances.IsSecondary && !string.IsNullOrWhiteSpace(startupModel)
-                && System.IO.File.Exists(System.IO.Path.Combine(backend.SourceFolder, "models", startupModel)))
+            if (!SakuraInstances.IsSecondary && !string.IsNullOrWhiteSpace(startupModel))
                 _ = viewport.LoadModel(backend.SourceFolder, startupModel);
             var stageItems = GetComponent<SakuraStageItems>() ?? gameObject.AddComponent<SakuraStageItems>();
             stageItems.Initialize(backend, viewport); stageItems.AttachStage(stage);
@@ -219,9 +280,15 @@ namespace Sakura.Unity
             collab.Initialize(backend, viewport);
             (GetComponent<SakuraBackdrop>() ?? gameObject.AddComponent<SakuraBackdrop>()).Attach(stage);
             viewport.ModelChanged += ReceiveModelChanged;
+            viewport.ZoomChanged += SyncCharacterZoom;
             viewport.StatusChanged += text =>
             {
                 SetStatus(text);
+                if (CurrentPanel == "Character" && viewport.LastImportError != null && panelBody.Q<Foldout>("model-import-report") is Foldout report)
+                {
+                    report.value = true;
+                    report.Q<Label>("model-import-details").text = "Last import failed: " + viewport.LastImportError;
+                }
                 if (viewport.HasAvatar)
                 {
                     stageMessage.style.display = DisplayStyle.None;
@@ -264,13 +331,42 @@ namespace Sakura.Unity
                 if (compact != root.ClassListContains("compact"))
                     root.EnableInClassList("compact-chat-collapsed", compact);
                 root.EnableInClassList("compact", compact);
+                root.EnableInClassList("labeled-navigation", args.newRect.width >= 1060);
+                if (dockHoverLabel != null && args.newRect.width >= 1060)
+                    dockHoverLabel.style.display = DisplayStyle.None;
                 root.EnableInClassList("short", args.newRect.height < 760);
                 float available = Math.Max(100, args.newRect.height - 145);
                 chatExpandedHeight = Math.Min(520, Math.Min(args.newRect.height * .5f, available));
                 ResizeChat();
             });
             BuildVoiceModal();
+            BuildServiceRecovery();
             BuildSplash();
+            BuildWindowTooltips(minimize, resize, close);
+        }
+
+        private void BuildWindowTooltips(params Button[] buttons)
+        {
+            var label = Label("", "window-hover-label", root);
+            label.pickingMode = PickingMode.Ignore;
+            foreach (var button in buttons)
+            {
+                var show = label.schedule.Execute(() =>
+                {
+                    label.text = button.tooltip;
+                    label.style.right = Mathf.Max(6, root.worldBound.xMax - button.worldBound.xMax);
+                    label.style.display = DisplayStyle.Flex;
+                }).StartingIn(500);
+                show.Pause();
+                void Hide()
+                {
+                    show.Pause();
+                    label.style.display = DisplayStyle.None;
+                }
+                button.RegisterCallback<PointerEnterEvent>(_ => show.ExecuteLater(500));
+                button.RegisterCallback<PointerLeaveEvent>(_ => Hide());
+                button.RegisterCallback<PointerDownEvent>(_ => Hide());
+            }
         }
 
         private static readonly Dictionary<string, string> DockInks = new Dictionary<string, string>
@@ -310,21 +406,26 @@ namespace Sakura.Unity
                 string key = keys[index];
                 var button = Button("", () =>
                 {
-                    if (CurrentPanel == key && !panel.ClassListContains("panel-closed")) ClosePanel();
+                    if (CurrentPanel == key && !panelClosing && !panel.ClassListContains("panel-closed")) ClosePanel();
                     else ShowPanel(key);
                 }, scroll.contentContainer);
-                button.tooltip = SakuraLocalization.L(labelKeys[index], labels[index].Replace("\n", " "));
-                localized.Add(() => button.tooltip = SakuraLocalization.L(labelKeys[index], labels[index].Replace("\n", " ")));
+                string labelKey = labelKeys[index];
+                string fallback = labels[index].Replace("\n", " ");
+                LocalizeTooltip(button, labelKey, fallback);
                 bool picture = !vtuber;
                 string iconName = (picture ? "dock-" : "") + icons[index];
                 var baseIcon = Resources.Load<Texture2D>("Sakura/Icons/" + iconName);
                 var selectedIcon = picture ? Resources.Load<Texture2D>("Sakura/Icons/" + iconName + "-selected") : null;
-                var icon = new Image { image = baseIcon };
+                var icon = new Image { image = baseIcon, pickingMode = PickingMode.Ignore };
                 if (picture) pictureIconVariants[button] = new[] { baseIcon, selectedIcon ?? baseIcon };
                 icon.AddToClassList("dock-icon"); if (picture) icon.AddToClassList("dock-picture-icon"); button.Add(icon);
                 button.AddToClassList("dock-button");
                 if (picture) { button.AddToClassList("dock-picture"); button.userData = "picture"; }
                 else { button.AddToClassList("dock-tint-" + tints[index]); button.userData = tints[index]; }
+                var caption = LocalizedLabel(labelKey, fallback, "dock-label", button);
+                caption.pickingMode = PickingMode.Ignore;
+                SakuraUiImpact.Attach(button);
+                button.clicked += () => SakuraUiImpact.Play(button);
                 RegisterDockHover(button);
                 navigation[key] = button;
             }
@@ -335,7 +436,7 @@ namespace Sakura.Unity
                 modelLock.userData = "lock";
                 var icon = new Image { image = Resources.Load<Texture2D>("Sakura/Icons/lock") }; icon.AddToClassList("dock-icon"); modelLock.Add(icon);
                 modelLock.tooltip = SakuraLocalization.L("studio.dock.lock", "Lock model position");
-                localized.Add(() => modelLock.tooltip = viewport.PositionLocked ? SakuraLocalization.L("studio.dock.unlock", "Unlock model position") : SakuraLocalization.L("studio.dock.lock", "Lock model position"));
+                BindLocalization(modelLock, () => modelLock.tooltip = viewport?.PositionLocked == true ? SakuraLocalization.L("studio.dock.unlock", "Unlock model position") : SakuraLocalization.L("studio.dock.lock", "Lock model position"));
                 RegisterDockHover(modelLock);
                 positionLockButton = modelLock;
                 modelLock.clicked += () =>
@@ -361,7 +462,7 @@ namespace Sakura.Unity
         {
             button.RegisterCallback<PointerEnterEvent>(_ =>
             {
-                if (dockHoverLabel == null) return;
+                if (dockHoverLabel == null || root.ClassListContains("labeled-navigation")) return;
                 dockHoverLabel.text = button.tooltip;
                 dockHoverLabel.style.top = button.worldBound.center.y - dock.worldBound.y;
                 dockHoverLabel.style.display = DisplayStyle.Flex;
@@ -385,7 +486,14 @@ namespace Sakura.Unity
             minimize.name = "chat-minimize";
             var clear = Button("", ConfirmClearMemory, chatHeader); LocalizeTooltip(clear, "studio.chat.clear", "Clear conversation memory");
             clear.Add(new Image { image = Resources.Load<Texture2D>("Sakura/Icons/chat-trash"), pickingMode = PickingMode.Ignore });
-            captureStatus = Label(SakuraLocalization.L("studio.chat.captureStopped", "Screen off · Capture stopped"), "capture-status", chat);
+            var screenRow = Element("chat-screen-row", chat);
+            captureIndicator = Element("capture-indicator", screenRow);
+            captureIndicator.pickingMode = PickingMode.Ignore;
+            captureStatus = Label(SakuraLocalization.L("studio.chat.captureStopped", "Screen off · Capture stopped"), "capture-status", screenRow);
+            LocalizedButton("studio.chat.screenSettings", "Screen settings", () => ShowPanel("Screen & games"), screenRow);
+            var translateScreen = Button("Translate", () => ShowPanel("Screen & games"), screenRow);
+            translateScreen.tooltip = "Translate Japanese, Korean, or Chinese on the captured screen into English";
+            translateScreen.name = "chat-translate-screen";
             messages = new ScrollView(); messages.AddToClassList("messages"); chat.Add(messages);
             BuildTypingIndicator();
             var attachmentTray = Element("chat-attachment-tray", chat);
@@ -411,34 +519,74 @@ namespace Sakura.Unity
             var attach = Button("", backend.PickChatAttachment, composer);
             attach.name = "chat-attach"; LocalizeTooltip(attach, "studio.chat.attachTooltip", "Attach up to three files, 10 MB each");
             attach.Add(new Image { image = Resources.Load<Texture2D>("Sakura/Icons/chat-attach"), pickingMode = PickingMode.Ignore });
-            var input = new TextField { multiline = false }; input.AddToClassList("chat-input"); composer.Add(input);
+            var input = new TextField { multiline = false, isDelayed = false }; input.AddToClassList("chat-input"); composer.Add(input);
+            chatInput = input;
             input.schedule.Execute(() => { if (input.panel != null) input.Focus(); }).StartingIn(700);
             microphoneButton = Button("", () => { if (voice.Listening) voice.StopListening(); else voice.StartListening(); }, composer);
             microphoneButton.name = "chat-microphone";
             LocalizeTooltip(microphoneButton, "studio.chat.micOff", "Microphone OFF · click to listen");
             microphoneButton.Add(new Image { image = Resources.Load<Texture2D>("Sakura/Icons/chat-mic"), pickingMode = PickingMode.Ignore });
-            LocalizePlaceholder(input, "studio.chat.inputPlaceholder", "Type a message or use your mic…");
+            LocalizePlaceholder(input, "studio.chat.composePlaceholder", "Type a message…");
             LocalizeTooltip(input, "studio.chat.inputPlaceholder", "Type a message or use your mic…");
-            // The field commits its text on Return, which can leave value empty on the
-            // first press, so track edits separately and send that text if needed.
-            string typed = null;
+            string queued = null;
+            var send = Button("", null, composer);
+            SakuraUiImpact.Attach(send);
+            bool Waiting() => backend.Busy || backend.AwaitingReply;
             void SendMessage()
             {
                 string text = (input.value ?? string.Empty).Trim();
-                if (text.Length == 0) text = (typed ?? string.Empty).Trim();
-                if (text.Length == 0 || backend.Busy || backend.AttachmentBusy) return;
-                Label(text, "user-message", messages.contentContainer);
-                typed = null;
-                backend.SendChat(text); input.value = "";
+                if (text.Length == 0 || backend.Mode != "Companion") return;
+                if (backend.AttachmentBusy)
+                {
+                    SetStatus(SakuraLocalization.L("studio.chat.readingFile", "Reading file…"));
+                    return;
+                }
+                if (backend.Busy && !backend.AwaitingReply)
+                {
+                    SetStatus(SakuraLocalization.L("studio.chat.busyDraft", "Sakura is busy · your message is still in the draft"));
+                    return;
+                }
+                if (Waiting())
+                {
+                    queued = text;
+                    SetStatus(SakuraLocalization.L("studio.chat.sendQueued", "Message queued · sending after the current reply"));
+                    return;
+                }
+                queued = null;
+                if (!backend.SendChat(text)) return;
+                SakuraUiImpact.Play(send);
+                ReceiveUserMessage(text);
+                input.value = "";
                 input.schedule.Execute(() => { if (input.panel != null) input.Focus(); });
             }
-            var send = Button("", SendMessage, composer);
+            void FlushQueued()
+            {
+                if (queued == null || Waiting()) return;
+                string draft = queued;
+                queued = null;
+                if (backend.Mode == "Companion" && (input.value ?? string.Empty).Trim() == draft) SendMessage();
+            }
+            void ReplyStateChanged(bool awaiting) { if (!awaiting && queued != null) input.schedule.Execute(FlushQueued); }
+            void AttachmentStateChanged() { if (backend.AttachmentBusy) queued = null; }
+            backend.AwaitingReplyChanged += ReplyStateChanged;
+            backend.AttachmentsChanged += AttachmentStateChanged;
+            input.RegisterCallback<DetachFromPanelEvent>(_ =>
+            {
+                backend.AwaitingReplyChanged -= ReplyStateChanged;
+                backend.AttachmentsChanged -= AttachmentStateChanged;
+            });
+            send.clicked += SendMessage;
             send.Add(new Image { image = Resources.Load<Texture2D>("Sakura/Icons/chat-send"), pickingMode = PickingMode.Ignore });
-            input.RegisterValueChangedCallback(evt => typed = evt.newValue);
+            input.RegisterValueChangedCallback(_ => queued = null);
             input.RegisterCallback<KeyDownEvent>(evt =>
             {
                 if (evt.keyCode != KeyCode.Return && evt.keyCode != KeyCode.KeypadEnter) return;
-                SendMessage(); evt.StopPropagation();
+                input.schedule.Execute(() =>
+                {
+                    SendMessage();
+                    if (input.panel != null) input.Focus();
+                });
+                evt.StopPropagation();
             }, TrickleDown.TrickleDown);
 
         }
@@ -518,24 +666,51 @@ namespace Sakura.Unity
             if (characterOnly && !nativeWindow.Transparent) SetCharacterOnly(false);
         }
 
-        public void SwitchMode(string mode)
+        public static bool CanResumeMode(string mode) => mode == "Companion" || mode == "VTuber" || mode == "Agent";
+        public static string ResumeMode(string savedMode, bool windowsStartup)
         {
+            if (!CanResumeMode(savedMode)) return null;
+            return windowsStartup ? "Companion" : savedMode;
+        }
+
+        private void CompleteStartupSetup()
+        {
+            setupCompleted = true;
+            SaveWorkingMode();
+            SakuraSetupGuide.Attach(this, root);
+        }
+
+        private void SaveWorkingMode()
+        {
+            if (vtuberEdition || Application.isEditor || SakuraInstances.IsSecondary || !setupCompleted) return;
+            PlayerPrefs.SetString(LastWorkingMode, CurrentMode);
+            PlayerPrefs.Save();
+        }
+
+        public void SwitchMode(string mode) => SwitchMode(mode, true);
+
+        private void SwitchMode(string mode, bool remember)
+        {
+            if (mode != "Companion" && meetingIndicator != null) meetingIndicator.style.display = DisplayStyle.None;
             if (mode != "Companion" && mode != "VTuber" && mode != "Agent") throw new ArgumentException("Unknown mode");
             if (vtuberEdition && mode != "VTuber") return;
             string previousMode = CurrentMode;
             if (characterOnly) ToggleCharacterOnly();
             nativeWindow?.SetAgentMode(mode == "Agent");
-            replyVisualRevision++;
             viewport?.Expressions?.StopReplyMood();
             PanelsHidden?.Invoke();
             CurrentMode = mode;
+            if (remember) SaveWorkingMode();
             if (viewport != null) viewport.TouchReactionsEnabled = mode == "Companion";
             if (liveChat.Active) liveChat.Disconnect();
             backend.SetMode(mode);
             if (mode != "Companion") avatarActions?.DisableRoom();
             if (viewport != null && viewport.Idle != null) viewport.Idle.Companion = mode == "Companion";
             ControlsHidden = false;
-            chromeAnimation++;
+            chromeMotion?.Pause();
+            chromeMotion = null;
+            chromeVisibility = 1f;
+            SettlePanelMotion();
             root.RemoveFromClassList("controls-hidden");
             ResetChromeVisuals();
             badge.text = mode.ToUpperInvariant();
@@ -600,6 +775,9 @@ namespace Sakura.Unity
         private void AnimateChrome()
         {
             bool show = !ControlsHidden;
+            chromeMotion?.Pause();
+            chromeMotion = null;
+            SettlePanelMotion();
             var items = new List<(VisualElement Element, float Dx, float Dy)>();
             void Add(VisualElement element, float dx, float dy)
             {
@@ -615,30 +793,38 @@ namespace Sakura.Unity
             Add(chatPanel, 0, 10);
             if (items.Count == 0) { root.EnableInClassList("controls-hidden", !show); return; }
 
-            int revision = ++chromeAnimation;
-            float started = Time.unscaledTime;
-            if (show)
+            float start = chromeVisibility;
+            float end = show ? 1f : 0f;
+            float began = Time.unscaledTime;
+            if (show) root.RemoveFromClassList("controls-hidden");
+
+            void Apply(float visibility)
             {
-                root.RemoveFromClassList("controls-hidden");
-                foreach (var item in items) { item.Element.style.opacity = 0; item.Element.style.translate = new Translate(item.Dx, item.Dy); }
+                chromeVisibility = visibility;
+                foreach (var item in items)
+                {
+                    item.Element.style.opacity = visibility;
+                    item.Element.style.translate = new Translate(item.Dx * (1 - visibility), item.Dy * (1 - visibility));
+                }
             }
-            root.schedule.Execute(() =>
+
+            void Finish()
             {
-                if (this == null || revision != chromeAnimation) return;
-                float t = Mathf.Clamp01((Time.unscaledTime - started) / .18f);
-                float p = t * t * (3 - 2 * t);
-                foreach (var item in items)
-                {
-                    item.Element.style.opacity = show ? p : 1 - p;
-                    item.Element.style.translate = new Translate(item.Dx * (1 - p), item.Dy * (1 - p));
-                }
-                if (t < 1) return;
-                foreach (var item in items)
-                {
-                    item.Element.style.opacity = 1;
-                    item.Element.style.translate = Translate.None();
-                }
-                if (!show) root.EnableInClassList("controls-hidden", true);
+                chromeMotion?.Pause();
+                chromeMotion = null;
+                chromeVisibility = end;
+                root.EnableInClassList("controls-hidden", !show);
+                ResetChromeVisuals();
+            }
+
+            if (!MotionAllowed || !Application.isFocused) { Finish(); return; }
+            Apply(start);
+            chromeMotion = root.schedule.Execute(() =>
+            {
+                if (!MotionAllowed || !Application.isFocused) { Finish(); return; }
+                float t = Mathf.Clamp01((Time.unscaledTime - began) / .18f);
+                if (t >= 1f) { Finish(); return; }
+                Apply(Mathf.Lerp(start, end, t * t * (3 - 2 * t)));
             }).Every(16);
         }
 
@@ -656,7 +842,10 @@ namespace Sakura.Unity
             }
             if (CurrentMode == "VTuber")
             {
-                LocalizedButton("studio.footer.startTracking", "Start tracking", () => tracking.StartTracking(), footer);
+                var start = LocalizedButton("studio.footer.startTracking", "Start tracking", () => tracking.StartTracking(), footer);
+                start.AddToClassList("sakuga-primary");
+                SakuraUiImpact.Attach(start);
+                start.clicked += () => SakuraUiImpact.Play(start);
                 LocalizedButton("studio.footer.stop", "Stop", tracking.StopTracking, footer);
                 LocalizedButton("studio.footer.calibrate", "Calibrate", () => tracking.Calibrate(), footer);
                 handsButton = Button("", () => {
@@ -664,7 +853,7 @@ namespace Sakura.Unity
                     handsButton.text = tracking.Hands ? SakuraLocalization.L("studio.footer.handsOn", "Hands on") : SakuraLocalization.L("studio.footer.handsOff", "Hands off");
                 }, footer);
                 handsButton.name = "footer-hands-toggle";
-                localized.Add(() => handsButton.text = tracking != null && tracking.Hands ? SakuraLocalization.L("studio.footer.handsOn", "Hands on") : SakuraLocalization.L("studio.footer.handsOff", "Hands off"));
+                BindLocalization(handsButton, () => handsButton.text = tracking != null && tracking.Hands ? SakuraLocalization.L("studio.footer.handsOn", "Hands on") : SakuraLocalization.L("studio.footer.handsOff", "Hands off"));
                 handsButton.text = tracking != null && tracking.Hands ? SakuraLocalization.L("studio.footer.handsOn", "Hands on") : SakuraLocalization.L("studio.footer.handsOff", "Hands off");
                 LocalizedButton("studio.footer.newInstance", "New instance", () => SetStatus(SakuraInstances.Open()), footer);
             }
@@ -693,14 +882,171 @@ namespace Sakura.Unity
             icon.tintColor = color;
         }
 
-        public void ShowPanel(string name)
+        internal Button GuideDockButton(string panelName) => navigation.TryGetValue(panelName, out var button) ? button : null;
+
+        internal void OpenGuidePanel(string panelName, string settingsTab)
+        {
+            ShowPanel(panelName, settingsTab);
+            var scroll = panelBody.GetFirstAncestorOfType<ScrollView>();
+            if (scroll != null) scroll.scrollOffset = Vector2.zero;
+        }
+
+        public void ShowPanel(string name) => ShowPanel(name, "General");
+
+        public void RunBoneChatAction(bool repair, Action<string> reply)
+        {
+            root.Q("confirm-companion-action")?.RemoveFromHierarchy();
+            bool repairable = viewport.HasAvatar && !viewport.Loading && viewport.LoadedFormat != "Live2D";
+            if (repair && repairable && viewport.AvatarRoot.GetComponent<SakuraRigMonitor>() != null)
+            {
+                ShowPanel("Model Settings", "Bones");
+                ConfirmChatAction("Run the eight-second physics bone check and save any repairs for this model?", viewport.AvatarRoot,
+                    () => OpenBoneChatControls(true), reply);
+            }
+            else reply(OpenBoneChatControls(false));
+        }
+
+        public void RunAppChatAction(SakuraChatAction action, Action<string> reply)
+        {
+            root.Q("confirm-companion-action")?.RemoveFromHierarchy();
+            string name = action.Name;
+            if (name == "app-overview")
+            {
+                reply("I can guide you through Models, Camera & tracking, Voice & speech, Model Settings, Background, Streaming & output, Screen & games, Sakura Mobile, Memory & privacy, and Settings. Try ‘Open texture remapping’ or ‘Change my hair color to pink’. I ask before applying changes. Companion also supports local or cloud chat, desktop sharing and Agent tasks. VTuber mode adds streaming controls, expressions and tracking.");
+                return;
+            }
+            if (name == "hair" || name == "restore-hair") { OfferHairColor(action, reply); return; }
+            if (name == "zoom" || name == "zoom-by" || name == "reset-framing" || name == "expression" || name == "wave")
+            {
+                var avatar = viewport.AvatarRoot;
+                if (avatar == null || viewport.Loading) { reply("Load a character in Models first, then ask again."); return; }
+                if (name == "expression" || name == "wave")
+                {
+                    string prompt = name == "wave" ? "Play the wave animation?" : "Apply the expression “" + action.Value + "”?";
+                    ConfirmChatAction(prompt, avatar, () =>
+                    {
+                        bool applied = name == "wave" ? avatarActions.Gesture("greeting_wave") :
+                            viewport.Expressions?.ApplyByLabel(new Newtonsoft.Json.Linq.JObject { ["label"] = action.Value }) == true;
+                        return applied ? (name == "wave" ? "Playing the wave animation." : "Applied the expression “" + action.Value + "”.") :
+                            "That action is unavailable on the current character. Open Model Settings → Expressions & hotkeys to see available expressions.";
+                    }, reply);
+                    return;
+                }
+                if (name == "reset-framing")
+                {
+                    ConfirmChatAction("Reset this character’s framing to the default?", avatar, () => { viewport.ResetFraming(); return "Reset the character’s framing."; }, reply);
+                    return;
+                }
+                float requested = int.Parse(action.Value, System.Globalization.CultureInfo.InvariantCulture);
+                if (name == "zoom-by") requested += viewport.ZoomPercent;
+                float zoom = Mathf.Clamp(requested, viewport.MinimumZoomPercent, viewport.MaximumZoomPercent);
+                ConfirmChatAction($"Set this character’s zoom to {zoom:0}%?", avatar,
+                    () => { viewport.SetZoomPercent(zoom); return $"Set the character’s zoom to {viewport.ZoomPercent:0}%."; }, reply);
+                return;
+            }
+            if (name == "Plugins" || name == "Collab") { reply("Open VTuber mode, then choose " + name + " in its sidebar."); return; }
+            if (name == "agent-help") { reply("Choose Agent mode in Companion’s bottom controls, then open Tasks to select a workspace and enter a task."); return; }
+            string description = name switch
+            {
+                "Texture coloring" => "Choose a material or Live2D ArtMesh, pick a color, and select Apply color. On PMX or VRM you can also use Pick part on model.",
+                "Texture remapping" => "Select the material or atlas. Choose a matching replacement image and select Apply replacement.",
+                "Character" => "Choose a character under PMX, VRM, or Live2D. Use Upload for a local model or Cloud import for the online library.",
+                "Screen & games" => "Enable Share my desktop with Sakura, then wait for Screen captured before asking about your screen.",
+                "Camera" => "Choose your camera, select Start tracking, then calibrate your neutral face. Hand tracking is in the same panel.",
+                "Voice & speech" => "Choose a voice, set the microphone, or change Friend and Teacher settings.",
+                "Streaming & output" => "Pick an available output, then add its matching source in your streaming software.",
+                "Sakura Mobile" => "Use the address and pairing details shown here in Sakura Mobile → Connect to PC.",
+                "Memory & privacy" => "Review the memory controls before clearing any saved conversation memory.",
+                "Background" => "Use the background, stage or prop controls to select an item and set its position.",
+                "AI & LLM" => "Choose a local or cloud provider, then select an available model.",
+                "converter" => "Select VRM ↔ PMX Converter, choose the source model and review the conversion report.",
+                _ => ""
+            };
+            string tab = name == "converter" ? "Models" : name;
+            string panelName = name switch
+            {
+                "Texture coloring" or "Texture remapping" or "Expressions & hotkeys" or "Mouth" or "Effects" => "Model Settings",
+                "AI & LLM" or "Theme" or "Camera & Audio" or "Assistant" or "converter" => "Settings",
+                _ => name
+            };
+            OpenGuidePanel(panelName, panelName == tab ? "General" : tab);
+            string location = PanelTitle(panelName) + (panelName == tab ? "" : " → " + tab);
+            reply("I opened " + location + "." + (description.Length == 0 ? "" : " " + description));
+        }
+
+        private void OfferHairColor(SakuraChatAction action, Action<string> reply)
+        {
+            if (viewport.AvatarRoot == null || viewport.Loading) { reply("Load a character in Models first, then ask again."); return; }
+            var avatar = viewport.AvatarRoot;
+            if (!action.TryPrepareHairTint(viewport, out string prompt, out var apply))
+            {
+                OpenGuidePanel("Model Settings", "Texture coloring");
+                reply("I couldn’t identify a separate hair material. I opened Texture coloring so you can choose it directly. Some models combine the hair with other artwork.");
+                return;
+            }
+            bool restore = action.Name == "restore-hair";
+            ConfirmChatAction(prompt, avatar, () =>
+            {
+                apply();
+                OpenGuidePanel("Model Settings", "Texture coloring");
+                return restore ? "Restored the original hair tint." : "Saved the " + action.Value + " hair tint. Say ‘Restore original hair color’ to undo it.";
+            }, reply);
+        }
+
+        private void ConfirmChatAction(string prompt, GameObject avatar, Func<string> run, Action<string> reply)
+        {
+            root.Q("confirm-companion-action")?.RemoveFromHierarchy();
+            var overlay = Element("picker-overlay", root); overlay.name = "confirm-companion-action";
+            var card = Element("confirmation-card", overlay);
+            Label("Confirm Sakura action", "panel-title", card);
+            Label(prompt, "description", card).enableRichText = false;
+            var actions = Element("row", card);
+            void Cancel() { overlay.RemoveFromHierarchy(); reply("Cancelled."); }
+            var cancel = Button(SakuraLocalization.L("common.cancel", "Cancel"), Cancel, actions);
+            Button("Confirm", () =>
+            {
+                overlay.RemoveFromHierarchy();
+                if (CurrentMode != "Companion" || avatar == null || viewport.Loading || viewport.AvatarRoot != avatar)
+                { reply("The active character or mode changed. Ask again to review the new action."); return; }
+                try { reply(run()); }
+                catch (Exception error) { Debug.LogWarning("Companion action failed: " + error.Message); reply("Sakura couldn’t complete that action. Check the model and try again."); }
+            }, actions);
+            overlay.RegisterCallback<KeyDownEvent>(evt => { if (evt.keyCode == KeyCode.Escape) { evt.StopPropagation(); Cancel(); } });
+            cancel.Focus();
+        }
+
+        private string OpenBoneChatControls(bool repair)
+        {
+            if (viewport.Loading) return "The model is loading. Ask again when it finishes.";
+            if (!viewport.HasAvatar)
+            {
+                ShowPanel("Character");
+                return "Choose a PMX or VRM character in Models first.";
+            }
+            if (viewport.LoadedFormat == "Live2D")
+            {
+                ShowPanel("Model Settings", "Parameters");
+                return "This character is Live2D. I opened Parameters, where you can adjust its movement controls. Bone repairs apply to PMX and VRM models.";
+            }
+            ShowPanel("Model Settings", "Bones");
+            if (!repair) return "I opened Model Settings → Bones. Choose Fix this bone for a specific bone, or Check & repair for eight seconds for unstable physics bones.";
+            var monitor = viewport.AvatarRoot.GetComponent<SakuraRigMonitor>();
+            if (monitor == null) return "I opened Bones. The automatic physics check is unavailable for this model.";
+            monitor.Check(true);
+            return monitor.Status + " The Bones panel will show the result.";
+        }
+
+        private void ShowPanel(string name, string settingsTab)
         {
             bool wasClosed = panel.ClassListContains("panel-closed");
+            bool animate = wasClosed || panelMotion != null;
             CurrentPanel = name;
-            panelAnimation++;
             panel.RemoveFromClassList("panel-closed");
-            panel.style.opacity = 1;
-            panel.style.translate = Translate.None();
+            if (wasClosed)
+            {
+                panel.style.opacity = 0;
+                panel.style.translate = new Translate(20, 0);
+            }
             if (root != null) root.EnableInClassList("panel-open", true);
             bool modelSettings = name == "Model Settings" || name == "Expressions & hotkeys";
             heading.text = PanelTitle(name);
@@ -722,7 +1068,7 @@ namespace Sakura.Unity
             }
             RefreshIconColors();
             if (name == "Character") BuildCatalog();
-            else if (name == "Settings") BuildSettings();
+            else if (name == "Settings") BuildSettings(settingsTab);
             else if (name == "Expressions & hotkeys") new SakuraModelPanel(viewport, backend, panelBody, "Expressions & hotkeys");
             else if (name == "Camera" || name == "Sakura Mobile")
             {
@@ -748,6 +1094,11 @@ namespace Sakura.Unity
                 new SakuraStagePanel(backend, viewport, panelBody, propsLibrary);
             }
             else if (name == "Collab") GetComponent<SakuraNativeCollab>().BuildPanel(panelBody);
+            else if (name == "Screen & games")
+            {
+                screenFeatures ??= GetComponent<SakuraScreenFeatures>() ?? gameObject.AddComponent<SakuraScreenFeatures>();
+                screenFeatures.BuildPanel(backend, panelBody);
+            }
             else if (name == "Memory & privacy") BuildMemoryPrivacy();
             else if (name == "Voice & speech")
             {
@@ -761,6 +1112,7 @@ namespace Sakura.Unity
                 new SakuraSettingsPanel(backend, panelBody, ApplyTheme, "Voice", false);
                 var inputCard = Element("card", panelBody); LocalizedLabel("studio.voice.micTitle", "Microphone", "card-title", inputCard);
                 LocalizedButton(voice.Listening ? "studio.voice.micOn" : "studio.voice.micOff", voice.Listening ? "Microphone ON · turn off" : "Microphone OFF · turn on", () => { if (voice.Listening) voice.StopListening(); else voice.StartListening(); ShowPanel(name); }, inputCard);
+                LocalizedLabel("studio.voice.holdShortcuts", "Hold Ctrl+Alt+Space to talk. Add Shift to dictate into the chat draft. Esc cancels.", "description", inputCard);
                 var devices = Microphone.devices.ToList();
                 if (devices.Count > 0)
                 {
@@ -770,10 +1122,13 @@ namespace Sakura.Unity
                 }
                 Label(SakuraLocalization.L("studio.voice.micDescription", "Speech recognition uses your saved language and recognised-voice settings. Configure the optional offline wake pack under Settings → General → Hands-free listening."), "description", inputCard);
                 new SakuraPerformancePanel(backend, viewport, voice, panelBody);
+                if (!vtuberEdition && CurrentMode == "Companion")
+                    new SakuraMeetingPanel(backend, panelBody, recording => meetingIndicator.style.display =
+                        recording ? DisplayStyle.Flex : DisplayStyle.None);
             }
             else if (name == "Model Settings")
             {
-                new SakuraModelPanel(viewport,backend,panelBody);
+                new SakuraModelPanel(viewport, backend, panelBody, settingsTab == "General" ? null : settingsTab);
             }
             else if (name == "Plugins")
             {
@@ -787,51 +1142,134 @@ namespace Sakura.Unity
                 Label(SakuraLocalization.L("studio.status.featurePending", "This feature is available in the original Sakura app. Its native Unity implementation is pending."), "description", panelBody);
                 Label(SakuraLocalization.L("studio.status.migrationNote", "Migration preserves the existing source and personal assets until full verification and your approval."), "description", panelBody);
             }
-            if (wasClosed) AnimatePanelIn();
+            if (animate) AnimatePanel(false);
         }
 
-        private void AnimatePanelIn()
+        private void SettlePanelMotion()
         {
-            int revision = ++panelAnimation;
-            float started = Time.unscaledTime;
-            panel.style.opacity = 0;
-            panel.style.translate = new Translate(new Length(26, LengthUnit.Pixel), new Length(0, LengthUnit.Pixel));
-            panel.schedule.Execute(() =>
+            panelMotion?.Pause();
+            panelMotion = null;
+            if (panel == null) return;
+            if (panelClosing)
             {
-                if (this == null || revision != panelAnimation || panel == null) return;
-                float t = Mathf.Clamp01((Time.unscaledTime - started) / .18f);
-                float p = 1 - Mathf.Pow(1 - t, 3);
-                panel.style.opacity = p;
-                panel.style.translate = new Translate(new Length(26 * (1 - p), LengthUnit.Pixel), new Length(0, LengthUnit.Pixel));
-                if (t < 1) return;
-                panel.style.opacity = 1;
-                panel.style.translate = Translate.None();
+                panel.AddToClassList("panel-closed");
+                root.EnableInClassList("panel-open", false);
+            }
+            panelClosing = false;
+            panel.style.opacity = 1;
+            panel.style.translate = Translate.None();
+        }
+
+        private void AnimatePanel(bool closing)
+        {
+            panelMotion?.Pause();
+            panelClosing = closing;
+            if (!MotionAllowed || !Application.isFocused || ControlsHidden) { SettlePanelMotion(); return; }
+            float opacity = panel.style.opacity.value;
+            float offset = panel.style.translate.value.x.value;
+            float began = Time.unscaledTime;
+            float duration = closing ? .14f : .18f;
+            panelMotion = panel.schedule.Execute(() =>
+            {
+                float t = Mathf.Clamp01((Time.unscaledTime - began) / duration);
+                if (t >= 1f || !MotionAllowed || !Application.isFocused) { SettlePanelMotion(); return; }
+                float p = t * t * (3 - 2 * t);
+                panel.style.opacity = Mathf.Lerp(opacity, closing ? 0f : 1f, p);
+                panel.style.translate = new Translate(Mathf.Lerp(offset, closing ? 20f : 0f, p), 0);
             }).Every(16);
         }
 
         private void ClosePanel()
         {
-            if (panel.ClassListContains("panel-closed")) return;
+            if (panelClosing || panel.ClassListContains("panel-closed")) return;
             PanelsHidden?.Invoke();
             foreach (var button in navigation.Values) { button.RemoveFromClassList("selected"); button.RemoveFromClassList("selected-picture"); }
             RefreshIconColors();
-            int revision = ++panelAnimation;
-            float started = Time.unscaledTime;
-            panel.style.opacity = 1;
-            panel.style.translate = new Translate(new Length(0, LengthUnit.Pixel), new Length(0, LengthUnit.Pixel));
-            panel.schedule.Execute(() =>
+            AnimatePanel(true);
+        }
+
+        private void ToggleCommandPalette()
+        {
+            void Close() { commandPalette?.RemoveFromHierarchy(); commandPalette = null; }
+            if (commandPalette != null) { Close(); return; }
+
+            var actions = new List<(string label, Action run)>();
+            foreach (string key in navigation.Keys)
             {
-                if (this == null || revision != panelAnimation || panel == null) return;
-                float t = Mathf.Clamp01((Time.unscaledTime - started) / .15f);
-                float p = t * t * (3 - 2 * t);
-                panel.style.opacity = 1 - p;
-                panel.style.translate = new Translate(new Length(24 * p, LengthUnit.Pixel), new Length(0, LengthUnit.Pixel));
-                if (t < 1) return;
-                panel.AddToClassList("panel-closed");
-                panel.style.opacity = 1;
-                panel.style.translate = Translate.None();
-                if (root != null) root.EnableInClassList("panel-open", false);
-            }).Every(16);
+                string panelName = key;
+                actions.Add((PanelTitle(panelName), () => ShowPanel(panelName)));
+            }
+            if (CurrentMode != "Agent") actions.Insert(0, (SakuraLocalization.L("guide.title", "Setup guide"), OpenSetupGuide));
+            if (CurrentMode != "Agent")
+            {
+                actions.Add(("Repair character", ShowCharacterRepair));
+                actions.Add((SakuraLocalization.L("startup.trySample", "Try sample avatar"), () => _ = TrySampleAvatar()));
+            }
+            if (!vtuberEdition)
+            {
+                actions.Add((SakuraLocalization.L("startup.reopenSetup", "AI setup and mode selection"), OpenStartupSetup));
+                actions.Add(("Companion mode", () => SwitchMode("Companion")));
+                actions.Add(("VTuber mode", () => SwitchMode("VTuber")));
+                actions.Add(("Agent mode", () => SwitchMode("Agent")));
+                actions.Add(("Help me with this screen", () => DraftAgentHelp("Help me with the Sakura screen I describe below. Ask which window I want you to inspect. Explain what you see and propose the next click for my review before interacting.\n\nWhat I need help with: ")));
+                actions.Add(("Diagnose Sakura", () => DraftAgentHelp("Use Sakura's app diagnostics to investigate the problem described below. Explain what you find, then propose the smallest repair for my review. Keep backups and verify the same symptom after an approved repair.\n\nProblem: ")));
+                actions.Add(("Game companion settings", () =>
+                {
+                    if (CurrentMode != "Companion") SwitchMode("Companion");
+                    OpenGuidePanel("Settings", "AI & LLM");
+                }));
+                actions.Add(("AI VTuber cohost", () =>
+                {
+                    if (CurrentMode != "Companion") SwitchMode("Companion");
+                    ShowPanel("Camera");
+                    var cohost = panelBody.Q("live-chat-controls");
+                    cohost?.schedule.Execute(() => cohost.GetFirstAncestorOfType<ScrollView>()?.ScrollTo(cohost)).StartingIn(1);
+                }));
+                actions.Add(("Meeting notes", () =>
+                {
+                    SwitchMode("Companion");
+                    ShowPanel("Voice & speech");
+                    var notes = panelBody.Q(SakuraMeetingPanel.CardName);
+                    notes?.schedule.Execute(() => notes.GetFirstAncestorOfType<ScrollView>()?.ScrollTo(notes)).StartingIn(1);
+                }));
+            }
+
+            commandPalette = new VisualElement();
+            commandPalette.style.position = Position.Absolute;
+            commandPalette.style.left = commandPalette.style.top = commandPalette.style.right = commandPalette.style.bottom = 0;
+            commandPalette.style.backgroundColor = new Color(0, 0, 0, .68f);
+            commandPalette.style.alignItems = Align.Center;
+            root.Add(commandPalette);
+            var box = Element("card", commandPalette);
+            box.style.width = new Length(85, LengthUnit.Percent);
+            box.style.maxWidth = 480; box.style.maxHeight = new Length(85, LengthUnit.Percent); box.style.marginTop = 52;
+            Button("Close commands", Close, box);
+            var search = new TextField("Find a Sakura command"); box.Add(search);
+            var results = new ScrollView(); results.style.flexShrink = 1; box.Add(results);
+            var matches = new List<(string label, Action run)>();
+            void Run(Action action) { Close(); action(); }
+            void Render()
+            {
+                string query = (search.value ?? "").Trim();
+                matches.Clear();
+                matches.AddRange(actions.Where(action => action.label.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0));
+                results.Clear();
+                foreach (var action in matches)
+                    Button(action.label, () => Run(action.run), results);
+                if (matches.Count == 0) results.Add(new Label("No matching commands."));
+            }
+            search.RegisterValueChangedCallback(_ => Render());
+            commandPalette.RegisterCallback<KeyDownEvent>(evt =>
+            {
+                if (evt.keyCode == KeyCode.Escape) { Close(); evt.StopPropagation(); }
+                else if (evt.target == search || search.Contains(evt.target as VisualElement))
+                {
+                    if (matches.Count > 0 && (evt.keyCode == KeyCode.Return || evt.keyCode == KeyCode.KeypadEnter))
+                    { Run(matches[0].run); evt.StopPropagation(); }
+                }
+            }, TrickleDown.TrickleDown);
+            Render();
+            search.schedule.Execute(() => { if (search.panel != null) search.Focus(); });
         }
 
         private void OpenPmxTool(string tool)
@@ -891,7 +1329,8 @@ namespace Sakura.Unity
             }, actions);
             Button(SakuraLocalization.L("studio.motion.stopDance", "Stop dance"), avatarActions.Stop, actions);
             card = Element("card", panelBody);
-            (GetComponent<SakuraScreenFeatures>() ?? gameObject.AddComponent<SakuraScreenFeatures>()).BuildPanel(backend, card);
+            screenFeatures ??= GetComponent<SakuraScreenFeatures>() ?? gameObject.AddComponent<SakuraScreenFeatures>();
+            screenFeatures.BuildPanel(backend, card);
             card = Element("card", panelBody);
             Label(SakuraLocalization.L("studio.stageItems.title", "Stage & extras"), "card-title", card);
             var stages = Element("row", card);
@@ -922,37 +1361,116 @@ namespace Sakura.Unity
                 output.SetDesktopState(CurrentMode == "Companion" && root.ClassListContains("compact"),
                     Application.isFocused, nativeWindow != null && nativeWindow.IsMinimized,
                     (vmc != null && vmc.Sending) || (pluginBridge != null && pluginBridge.Connected));
-            if (!splashDismissed && backend != null && backend.Connected && !initialCatalog) DismissSplash();
-            if (!historyLoaded && backend != null && backend.Connected && !vtuberEdition)
-            { historyLoaded = true; LoadChatHistory(); }
-            if (!voicePrepStarted && backend != null && backend.Connected && !vtuberEdition && !SakuraInstances.IsSecondary) { voicePrepStarted = true; StartVoicePrep(); }
+            if (!splashDismissed && (backend.Connected || Time.unscaledTime >= splashDeadline))
+                DismissSplash();
+            if (splashDismissed) UpdateServiceRecovery();
+            if (!voicePrepStarted && setupCompleted && CurrentMode == "Companion" && backend != null && backend.Connected && !vtuberEdition && !SakuraInstances.IsSecondary)
+            {
+                voicePrepStarted = true;
+                backend.BeginStartupGreeting();
+                StartVoicePrep();
+            }
+            if (voicePrepStarted && !viewport.Loading && (viewport.HasAvatar || !initialCatalog))
+                backend.NotifyRendererReady();
+            if (!historyLoaded && !historyLoading && Time.unscaledTime >= nextHistoryLoad && backend.Connected &&
+                setupCompleted && CurrentMode == "Companion" && !vtuberEdition)
+                LoadChatHistory();
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
             SakuraBrowserPreview.UpdateAll();
 #endif
             if (avatarActions != null) avatarActions.TrackingOwnsMotion = tracking != null && tracking.Source != SakuraTracking.InputSource.Off;
-            if (handsButton != null && tracking != null) handsButton.text = tracking.Hands ? SakuraLocalization.L("studio.footer.handsOn", "Hands on") : SakuraLocalization.L("studio.footer.handsOff", "Hands off");
-            var screen = GetComponent<SakuraScreenFeatures>();
-            if (captureStatus != null && screen != null) captureStatus.text = screen.Status;
-            if (positionLockButton != null && viewport != null)
+            if (handsButton != null && tracking != null)
+            {
+                string key = tracking.Hands ? "studio.footer.handsOn" : "studio.footer.handsOff";
+                string text = SakuraLocalization.L(key, tracking.Hands ? "Hands on" : "Hands off");
+                if (handsButton.text != text) handsButton.text = text;
+            }
+            if (captureStatus != null && screenFeatures != null)
+            {
+                if (captureStatus.text != screenFeatures.Status) captureStatus.text = screenFeatures.Status;
+                captureIndicator.EnableInClassList("capture-indicator-active", screenFeatures.ScreenEnabled);
+                captureIndicator.EnableInClassList("capture-indicator-starting", screenFeatures.IsStarting);
+            }
+            if (positionLockButton != null && viewport != null &&
+                positionLockButton.ClassListContains("selected") != viewport.PositionLocked)
             {
                 positionLockButton.EnableInClassList("selected", viewport.PositionLocked);
                 positionLockButton.tooltip = viewport.PositionLocked ? SakuraLocalization.L("studio.dock.unlock", "Unlock model position") : SakuraLocalization.L("studio.dock.lock", "Lock model position");
             }
+            bool reduced = !MotionAllowed;
+            if (root.ClassListContains("reduced-motion") != reduced) root.EnableInClassList("reduced-motion", reduced);
         }
 
-        private void BuildSettings()
+        private void OpenStartupSetup() => SakuraStartupChooser.Attach(this, backend, CompleteStartupSetup, quitOnClose: false);
+
+        internal async Task TrySampleAvatar()
         {
-            new SakuraSettingsPanel(backend, panelBody, ApplyTheme, "General", true, modelsHost =>
+            if (!setupCompleted && !vtuberEdition && CurrentMode != "VTuber") SwitchMode("VTuber", false);
+            if (!splashDismissed) DismissSplash();
+            string sample = Application.platform == RuntimePlatform.OSXPlayer || Application.platform == RuntimePlatform.OSXEditor
+                ? SakuraAvatarViewport.AppleSampleAvatar : SakuraAvatarViewport.SampleAvatar;
+            await viewport.LoadModel(backend.SourceFolder, sample);
+        }
+
+        private void OpenSetupGuide() => SakuraSetupGuide.Attach(this, root).Open();
+
+        private void DraftAgentHelp(string instructions)
+        {
+            if (CurrentMode != "Agent") SwitchMode("Agent");
+            agentPanel?.DraftHelpTask(instructions);
+        }
+
+        private void BuildSettings(string initialTab)
+        {
+            new SakuraSettingsPanel(backend, panelBody, ApplyTheme, initialTab, true, modelsHost =>
             {
                 var converter = new Foldout { text = "VRM ↔ PMX Converter", value = false };
                 modelsHost.Add(converter);
                 new SakuraModelConverterPanel(backend, catalog, viewport.LoadedModelPath, converter, backend.RefreshCatalog, ReceiveImportedModel);
             });
-            LocalizedButton("studio.settings.replaySetup", "Replay quick setup", () => SakuraSetupGuide.Attach(this, root).Open(), panelBody);
+            if (!vtuberEdition)
+                LocalizedButton("startup.reopenSetup", "AI setup and mode selection", OpenStartupSetup, panelBody);
+            LocalizedButton("studio.settings.replaySetup", "Replay quick setup", OpenSetupGuide, panelBody);
+        }
+
+        private void HandleCatalogFailure() => catalogFailed = true;
+
+        private void BuildServiceRecovery()
+        {
+            serviceRecovery = Element("service-recovery", root);
+            serviceRecovery.style.display = DisplayStyle.None;
+            serviceRecoveryText = Label("", "service-recovery-text", serviceRecovery);
+            serviceRetry = LocalizedButton("studio.recovery.retry", "Retry", () =>
+            {
+                if (!backend.Connected) backend.Connect();
+                if (initialCatalog || catalogFailed) backend.RefreshCatalog();
+            }, serviceRecovery);
+        }
+
+        private void UpdateServiceRecovery()
+        {
+            string key = !backend.Connected
+                ? (backend.Connecting ? "connecting" : "offline")
+                : backend.CatalogLoading && (initialCatalog || catalogFailed) ? "loadingLibrary" : catalogFailed ? "libraryFailed" : "";
+            if (ControlsHidden || output?.CaptureActive == true) key = "";
+            if (key == recoveryKey) return;
+            recoveryKey = key;
+            serviceRecovery.style.display = key.Length == 0 ? DisplayStyle.None : DisplayStyle.Flex;
+            if (key.Length == 0) return;
+            string message = key switch
+            {
+                "connecting" => "Connecting to Sakura services. Local controls are available.",
+                "offline" => "Sakura services are offline. Local controls are available.",
+                "loadingLibrary" => "Reading your model library…",
+                _ => "The model library could not be refreshed."
+            };
+            serviceRecoveryText.text = SakuraLocalization.L("studio.recovery." + key, message);
+            serviceRetry.SetEnabled(key == "offline" || key == "libraryFailed");
         }
 
         private void BuildSplash()
         {
+            splashDeadline = Time.unscaledTime + .75f;
             splash = Element("splash", root); splash.name = "startup-splash";
             splashLogo = new Image { image = Resources.Load<Texture2D>(vtuberEdition ? "Sakura/VTuberLogo" : "Sakura/CompanionLogo"), pickingMode = PickingMode.Ignore };
             splashLogo.AddToClassList("splash-logo"); splash.Add(splashLogo);
@@ -991,70 +1509,59 @@ namespace Sakura.Unity
             voiceMessage = Label(SakuraLocalization.L("studio.voiceModal.loading", "Loading Kokoro speech…"), "voice-message", body);
             var bar = Element("voice-bar", body); Element("voice-bar-fill", bar);
             Label(SakuraLocalization.L("studio.voiceModal.hint", "Speech runs on your PC. If files are missing, the first setup downloads about 121 MB. No API key is needed."), "voice-hint", body);
-            voiceError = Label("", "voice-error", body);
-            voiceClose = Button(SakuraLocalization.L("common.close", "Close"), () => { voicePoll?.Pause(); voiceModal.style.display = DisplayStyle.None; }, body);
-            voiceClose.AddToClassList("voice-close");
+            var close = Button(SakuraLocalization.L("common.close", "Close"), EndVoicePrep, body);
+            close.AddToClassList("voice-close");
         }
 
         private void StartVoicePrep()
         {
-            backend.Api("/api/unity/start-services", "{}", (_, __) => { });
-            backend.Api("/api/tts/kokoro", null, (json, error) =>
+            backend.WarmVoiceServices();
+            voicePoll = root.schedule.Execute(PollVoiceStatus).Every(750);
+            backend.Api("/api/tts/kokoro?startup=true", "{}", (_, error) =>
             {
-                if (this == null || !isActiveAndEnabled || error != null) return;
-                var state = JObject.Parse(json);
-                if ((string)state["phase"] == "ready") return;
-                voiceModal.style.display = DisplayStyle.Flex;
-                voiceClose.style.display = DisplayStyle.None;
-                voiceError.text = "";
-                voiceMessage.text = (string)state["message"] ?? SakuraLocalization.L("studio.voiceModal.loading", "Loading Kokoro speech…");
-                voicePoll = root.schedule.Execute(PollVoiceStatus).Every(500);
-                backend.Api("/api/tts/kokoro", "{}", (postJson, postError) =>
-                {
-                    if (this == null || !isActiveAndEnabled) return;
-                    voicePoll?.Pause();
-                    if (postError != null) { ShowVoiceError(postError); return; }
-                    var result = JObject.Parse(postJson);
-                    if ((string)result["phase"] == "ready") voiceModal.style.display = DisplayStyle.None;
-                    else ShowVoiceError((string)result["error"] ?? (string)result["message"] ?? SakuraLocalization.L("studio.voiceModal.couldNotLoad", "Kokoro could not load."));
-                });
+                if (this == null || !isActiveAndEnabled) return;
+                bool monitoring = voicePoll != null;
+                EndVoicePrep();
+                if (monitoring && error != null && CurrentMode == "Companion") SetStatus(error);
             });
         }
 
         private void PollVoiceStatus()
         {
-            if (this == null || !isActiveAndEnabled || voiceModal == null || voiceModal.style.display == DisplayStyle.None) return;
+            if (this == null || !isActiveAndEnabled) return;
+            if (CurrentMode != "Companion") { EndVoicePrep(); return; }
             backend.Api("/api/tts/kokoro", null, (json, error) =>
             {
-                if (this == null || !isActiveAndEnabled || error != null || voiceModal.style.display == DisplayStyle.None) return;
+                if (this == null || !isActiveAndEnabled || voicePoll == null || CurrentMode != "Companion" || error != null) return;
                 var state = JObject.Parse(json);
-                string message = (string)state["message"] ?? "";
-                if ((string)state["phase"] == "downloading") message += " " + (state.Value<int?>("progress") ?? 0) + "%";
-                voiceMessage.text = message;
-                if ((string)state["phase"] == "ready") { voicePoll?.Pause(); voiceModal.style.display = DisplayStyle.None; }
+                bool downloading = (string)state["phase"] == "downloading";
+                voiceModal.style.display = downloading ? DisplayStyle.Flex : DisplayStyle.None;
+                if (downloading) voiceMessage.text = ((string)state["message"] ?? "") + " " + (state.Value<int?>("progress") ?? 0) + "%";
             });
         }
 
-        private void ShowVoiceError(string message)
+        private void EndVoicePrep()
         {
-            if (voiceModal == null) return;
-            voiceModal.style.display = DisplayStyle.Flex;
-            voiceError.text = message;
-            voiceClose.style.display = DisplayStyle.Flex;
+            voicePoll?.Pause();
+            voicePoll = null;
+            voiceModal.style.display = DisplayStyle.None;
         }
 
         private void BuildCatalog()
         {
-            var report = new Foldout { name = "model-import-report", text = SakuraLocalization.L("studio.catalog.importReport", "Model import report"), value = false };
+            var report = new Foldout { name = "model-import-report", text = "Model health & repair", value = viewport.LastImportError != null };
             report.AddToClassList("card");
-            var details = Label(viewport.ImportReport ?? SakuraLocalization.L("studio.catalog.loadReport", "Load a model to see its report."), "description", report);
+            var details = Label(ImportHealthText(), "description", report);
             details.name = "model-import-details"; details.style.whiteSpace = WhiteSpace.Normal;
+            var repairs = Element("model-repair-controls", report); repairs.name = "model-repair-controls";
+            BuildCharacterRepair(repairs);
             panelBody.Add(report);
             catalogSelectionLabels.Clear();
             var card = Element("card", panelBody);
             Label(SakuraLocalization.L("studio.catalog.title", "Your character library"), "card-title", card);
             if (catalog.Length == 0)
             {
+                LocalizedButton("startup.trySample", "Try sample avatar", () => _ = TrySampleAvatar(), card);
                 var migration = new Foldout { text = SakuraLocalization.L("studio.catalog.bringLibrary", "Bring my existing Sakura library"), value = true };
                 card.Add(migration);
                 SakuraLibraryMigrationPanel.Build(migration, backend);
@@ -1068,16 +1575,15 @@ namespace Sakura.Unity
                 result.Clear();
                 if (string.IsNullOrWhiteSpace(search)) return;
                 var entries = catalog.Where(item => item.format == format &&
-                    (item.name + " " + item.path).IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0).Take(150).ToArray();
-                foreach (var entry in entries)
+                    (item.name.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     item.path.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0)).Take(150).ToArray();
+                for (int index = 0; index < entries.Length; index++)
                 {
+                    var entry = entries[index];
                     var row = Element("model-row", result.contentContainer);
-                    Button(entry.name, () =>
-                    {
-                        if (entry.path == viewport.LoadedModelPath) return;
-                        _ = viewport.LoadModel(backend.SourceFolder, entry.path);
-                    }, row);
+                    var choose = Button(entry.name, () => _ = LoadCharacterWithComments(entry.path), row);
                     Label(entry.path, "model-path", row);
+                    if (thumbnailWorker != null && index < 30) thumbnailWorker.Bind(choose, entry.path);
                 }
                 if (entries.Length == 0) Label("No " + format + " " + SakuraLocalization.L("studio.catalog.noMatch", "models match this search."), "description", result.contentContainer);
             };
@@ -1089,8 +1595,29 @@ namespace Sakura.Unity
                 var loaded = catalog.FirstOrDefault(entry => entry.path == viewport.LoadedModelPath && entry.format == kind);
                 catalogSelectionLabels[kind] = Label(loaded == null ? type : type + " · " + loaded.name, "model-select-label", select); Label("▾", "model-select-arrow", select);
             }
-            query.RegisterValueChangedCallback(args => { search = args.newValue; populateSearch(); });
+            var refreshSearch = query.schedule.Execute(populateSearch).StartingIn(120);
+            refreshSearch.Pause();
+            query.RegisterValueChangedCallback(args => { search = args.newValue; refreshSearch.ExecuteLater(120); });
             Label(SakuraLocalization.L("studio.catalog.selectDescription", "Select a character above, or import a complete model package below."), "description", card);
+            // Thumbnail strip of installed characters. Cached previews render
+            // instantly on relaunch; hover imports the live rotating model.
+            var stripCard = Element("card", panelBody);
+            LocalizedLabel("studio.catalog.charactersTitle", "Your characters", "card-title", stripCard);
+            var strip = new ScrollView(ScrollViewMode.Horizontal); strip.AddToClassList("catalog-strip"); stripCard.Add(strip);
+            var stripGrid = Element("picker-grid", strip.contentContainer);
+            const int stripLimit = 48;
+            foreach (var entry in catalog.Take(stripLimit))
+            {
+                var captured = entry;
+                Button tile = null;
+                tile = Button(captured.name, () => _ = LoadCharacterWithComments(captured.path), stripGrid);
+                tile.AddToClassList("picker-item");
+                thumbnailWorker?.Bind(tile, captured.path);
+            }
+            if (catalog.Length == 0)
+                Label(SakuraLocalization.L("studio.picker.empty", "No models found."), "description", stripCard);
+            else if (catalog.Length > stripLimit)
+                Label(string.Format(SakuraLocalization.L("studio.catalog.moreCharacters", "{0} more — open a format above to browse everything."), catalog.Length - stripLimit), "description", stripCard);
             var imports = Element("card", panelBody);
             Label(SakuraLocalization.L("studio.catalog.importTitle", "Import a character"), "card-title", imports);
             var uploadButtons = Element("row", imports);
@@ -1116,35 +1643,19 @@ namespace Sakura.Unity
             var framing = Element("card", panelBody);
             Label(SakuraLocalization.L("studio.catalog.framing", "Framing & customization"), "card-title", framing);
             var sizeRow = Element("size-row", framing); Label(SakuraLocalization.L("studio.catalog.size", "Size"), "size-label", sizeRow);
-            var size = new SakuraSlider(40, 180) { value = 100, name = "character-zoom-slider" };
+            var size = new SakuraSlider(viewport.MinimumZoomPercent, viewport.MaximumZoomPercent, centeredThumb: true) { name = "character-zoom-slider" };
             size.AddToClassList("character-zoom-slider");
             size.tooltip = SakuraLocalization.L("studio.catalog.zoomTooltip", "Drag to zoom the character. Double-click for 100%. Scrolling over the character also zooms.");
             sizeRow.Add(size);
-            var sizeValue = Label("100%", "size-value", sizeRow);
-            size.SetValueWithoutNotify(viewport.ZoomPercent); sizeValue.text = Mathf.RoundToInt(viewport.ZoomPercent) + "%";
-            size.RegisterValueChangedCallback(args =>
-            {
-                viewport.SetZoomPercent(args.newValue);
-                sizeValue.text = Mathf.RoundToInt(viewport.ZoomPercent) + "%";
-            });
+            Label("100%", "size-value", sizeRow).name = "character-zoom-value";
+            SyncCharacterZoom();
+            size.RegisterValueChangedCallback(args => viewport.SetZoomPercent(args.newValue));
             size.RegisterCallback<ClickEvent>(evt =>
             {
                 if (evt.clickCount != 2) return;
                 viewport.SetZoomPercent(100);
-                size.SetValueWithoutNotify(100);
-                sizeValue.text = "100%";
                 evt.StopPropagation();
             });
-            // Wheel zoom and "Full model" can change the camera without touching this slider.
-            // Keep the thumb and percentage honest instead of letting them drift out of date.
-            size.schedule.Execute(() =>
-            {
-                if (size.panel == null) return;
-                float percent = Mathf.Round(viewport.ZoomPercent);
-                if (Mathf.Abs(size.value - percent) < .5f) return;
-                size.SetValueWithoutNotify(percent);
-                sizeValue.text = Mathf.RoundToInt(percent) + "%";
-            }).Every(120);
             var actions = Element("row", framing);
             Button(SakuraLocalization.L("studio.catalog.fullModel", "Full model"), () => viewport.ResetFraming(), actions);
             var quality = Button(output == null ? "Balanced" : output.Preset.ToString(), () => {}, actions);
@@ -1165,7 +1676,118 @@ namespace Sakura.Unity
             };
             Button(SakuraLocalization.L("studio.catalog.pmxEditor", "PMX Editor"), () => OpenPmxTool("editor"), actions);
             Button(SakuraLocalization.L("studio.catalog.mmd", "MikuMikuDance"), () => OpenPmxTool("mmd"), actions);
+            var comments = LocalizedButton("studio.catalog.pmxComments", "Model comments", ShowPmxComments, actions);
+            comments.name = "pmx-model-comments-button";
+            RefreshPmxCommentsButton();
             populateSearch();
+        }
+
+        private string CurrentPmxCommentText()
+        {
+            var model = viewport.Pmx?.Definition;
+            return PmxCommentText(model?.comment, model?.englishComment);
+        }
+
+        private void SyncCharacterZoom()
+        {
+            if (panelBody?.Q<SakuraSlider>("character-zoom-slider") is not SakuraSlider slider) return;
+            slider.lowValue = viewport.MinimumZoomPercent;
+            slider.highValue = viewport.MaximumZoomPercent;
+            slider.SetValueWithoutNotify(viewport.ZoomPercent);
+            panelBody.Q<Label>("character-zoom-value").text = Mathf.RoundToInt(viewport.ZoomPercent) + "%";
+        }
+
+        private static string PmxCommentText(string original, string english)
+        {
+            if (string.IsNullOrWhiteSpace(original)) return string.IsNullOrWhiteSpace(english) ? "" : english;
+            if (string.IsNullOrWhiteSpace(english) || original.Trim() == english.Trim()) return original;
+            return original + "\n\n" + SakuraLocalization.LanguageLabel("en") + "\n" + english;
+        }
+
+        private void RefreshPmxCommentsButton()
+        {
+            var button = panelBody.Q<Button>("pmx-model-comments-button");
+            if (button != null) button.style.display = CurrentPmxCommentText().Length == 0 ? DisplayStyle.None : DisplayStyle.Flex;
+        }
+
+        private async Task LoadCharacterWithComments(string path)
+        {
+            if (viewport.Loading || path != viewport.LoadedModelPath) await viewport.LoadModel(backend.SourceFolder, path);
+            if (this != null && viewport.LastImportError == null && viewport.LoadedModelPath == path) ShowPmxComments();
+        }
+
+        private void ShowPmxComments()
+        {
+            string text = CurrentPmxCommentText();
+            if (text.Length == 0) return;
+            root.Q("pmx-model-comments")?.RemoveFromHierarchy();
+            var overlay = Element("picker-overlay", root);
+            overlay.name = "pmx-model-comments";
+            var dialog = Element("confirmation-card", overlay);
+            dialog.AddToClassList("pmx-comments-card");
+            var font = PmxCommentFont();
+            var title = LocalizedLabel("studio.catalog.pmxComments", "Model comments", "panel-title", dialog);
+            var filename = Label(System.IO.Path.GetFileName(viewport.Pmx.SourcePath), "description", dialog);
+            filename.enableRichText = false;
+            var scroll = new ScrollView { name = "pmx-model-comments-scroll" };
+            scroll.AddToClassList("picker-results");
+            scroll.AddToClassList("pmx-comments-scroll");
+            dialog.Add(scroll);
+            var body = Label(text, "pmx-comments-text", scroll);
+            body.name = "pmx-model-comment-text";
+            body.enableRichText = false;
+            body.selection.isSelectable = true;
+            var close = LocalizedButton("common.close", "Close", overlay.RemoveFromHierarchy, dialog);
+            if (font != null)
+                foreach (var element in new TextElement[] { title, filename, body, close })
+                    element.style.unityFontDefinition = FontDefinition.FromSDFFont(font);
+            overlay.RegisterCallback<KeyDownEvent>(evt =>
+            {
+                if (evt.keyCode != KeyCode.Escape) return;
+                overlay.RemoveFromHierarchy();
+                evt.StopPropagation();
+            });
+            close.Focus();
+        }
+
+        private static FontAsset PmxCommentFont()
+        {
+            if (pmxCommentFont != null) return pmxCommentFont;
+            var baseFont = Resources.Load<Font>("Sakura/Fonts/DMSans");
+            if (baseFont == null) return null;
+            pmxCommentFont = FontAsset.CreateFontAsset(baseFont);
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+            if (pmxCommentFont != null)
+                pmxCommentFont.fallbackFontAssetTable = new[] { "Microsoft YaHei", "Meiryo", "Malgun Gothic", "Nirmala UI" }
+                    .Select(family => FontAsset.CreateFontAsset(family, "Regular")).Where(asset => asset != null).ToList();
+#endif
+            return pmxCommentFont;
+        }
+
+        private string ImportHealthText() => viewport.LastImportError != null ? "Last import failed: " + viewport.LastImportError
+            : viewport.ImportReport ?? SakuraLocalization.L("studio.catalog.loadReport", "Load a model to see its report.");
+
+        private void ShowCharacterRepair()
+        {
+            ShowPanel("Character");
+            var report = panelBody.Q<Foldout>("model-import-report");
+            report.value = true;
+            report.schedule.Execute(() => report.GetFirstAncestorOfType<ScrollView>()?.ScrollTo(report)).StartingIn(1);
+        }
+
+        private void BuildCharacterRepair(VisualElement repairs)
+        {
+            repairs.Clear();
+            if (!viewport.HasAvatar) return;
+            if (viewport.Pmx != null)
+            {
+                Label("Repairs uniquely matched texture files in the loaded PMX package. Missing or ambiguous artwork needs your input.", "description", repairs);
+                new SakuraPmxPanel(viewport, backend, repairs, showTabs: false, quickTextureRepair: true);
+            }
+            if (viewport.AvatarRoot.GetComponent<SakuraRigMonitor>() != null)
+                SakuraRigMonitor.BuildPanel(viewport.AvatarRoot, repairs);
+            else if (viewport.LoadedFormat == "Live2D")
+                Label("Live2D uses parameters instead of bones. Keep the model JSON, textures, and associated files together when importing.", "description", repairs);
         }
 
         private void OpenPhoneModelPicker(string requestId) => ShowLocalPicker("PMX", requestId);
@@ -1202,32 +1824,54 @@ namespace Sakura.Unity
             var breadcrumb = Element("row", window); breadcrumb.name = "picker-breadcrumb";
             var scroll = new ScrollView { name = "picker-scroll" }; window.Add(scroll); scroll.AddToClassList("picker-results");
             var grid = Element("picker-grid", scroll.contentContainer);
+            var pages = Element("picker-pages", window);
+            var choices = catalog.Where(entry => entry.format == kind &&
+                (phoneRequestId == null || !entry.path.StartsWith("@linked-pmx/", StringComparison.Ordinal)))
+                .Select(entry => (entry, path: entry.path.Substring(entry.path.IndexOf('/') + 1))).ToArray();
             string preference = "sakura-model-folder:" + kind;
             string folder = PlayerPrefs.GetString(preference, "");
-            if (!catalog.Any(entry => entry.format == kind && entry.path.Substring(entry.path.IndexOf('/') + 1).StartsWith(folder + "/", StringComparison.OrdinalIgnoreCase))) folder = "";
+            if (!choices.Any(choice => choice.path.StartsWith(folder + "/", StringComparison.OrdinalIgnoreCase))) folder = "";
+            const int pageSize = 48;
+            int page = 0;
             Action render = null;
+            void OpenFolder(string next) { folder = next; page = 0; render(); }
             render = () =>
             {
-                grid.Clear(); breadcrumb.Clear();
+                grid.Clear(); breadcrumb.Clear(); pages.Clear(); scroll.scrollOffset = Vector2.zero;
                 if (PlayerPrefs.GetString(preference, "") != folder) { PlayerPrefs.SetString(preference, folder); PlayerPrefs.Save(); }
-                Button(kind, () => { folder = ""; render(); }, breadcrumb);
+                Button(kind, () => OpenFolder(""), breadcrumb);
                 string prefix = string.IsNullOrEmpty(folder) ? "" : folder + "/";
-                if (!string.IsNullOrEmpty(folder)) Button(folder + " / ←", () => { int slash = folder.LastIndexOf('/'); folder = slash < 0 ? "" : folder.Substring(0, slash); render(); }, breadcrumb);
+                if (!string.IsNullOrEmpty(folder)) Button(folder + " / ←", () => { int slash = folder.LastIndexOf('/'); OpenFolder(slash < 0 ? "" : folder.Substring(0, slash)); }, breadcrumb);
+                string term = (find.value ?? "").Trim();
                 var folders = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var entry in catalog.Where(item => item.format == kind))
+                var tiles = new List<(CharacterEntry entry, string label, string path)>();
+                foreach (var (entry, path) in choices)
                 {
-                    string path = entry.path;
-                    int rootSlash = path.IndexOf('/'); if (rootSlash >= 0) path = path.Substring(rootSlash + 1);
-                    if (!string.IsNullOrWhiteSpace(find.value))
-                    { if ((entry.name + " " + path).IndexOf(find.value, StringComparison.OrdinalIgnoreCase) < 0) continue; }
+                    if (term.Length > 0)
+                    { if (entry.name.IndexOf(term, StringComparison.OrdinalIgnoreCase) < 0 && path.IndexOf(term, StringComparison.OrdinalIgnoreCase) < 0) continue; }
                     else
                     {
                         if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
                         string relative = path.Substring(prefix.Length); int slash = relative.IndexOf('/');
                         if (slash >= 0) { folders.Add(relative.Substring(0, slash)); continue; }
                     }
+                    tiles.Add((entry, entry.name, path));
+                }
+                tiles.InsertRange(0, folders.Select(child => ((CharacterEntry)null, child, prefix + child)));
+                if (tiles.Count == 0)
+                    Label(SakuraLocalization.L("studio.picker.empty", "No models found."), "description", grid);
+                page = Mathf.Clamp(page, 0, Mathf.Max(0, (tiles.Count - 1) / pageSize));
+                int first = page * pageSize, last = Math.Min(first + pageSize, tiles.Count);
+                for (int index = first; index < last; index++)
+                {
+                    var (entry, label, path) = tiles[index];
+                    if (entry == null)
+                    {
+                        Button("▣\n" + label, () => OpenFolder(path), grid).AddToClassList("picker-item");
+                        continue;
+                    }
                     Button button = null;
-                    button = Button(entry.name, () =>
+                    button = Button(label, () =>
                     {
                         if (phoneRequestId != null)
                         {
@@ -1241,25 +1885,50 @@ namespace Sakura.Unity
                         }
                         int slash = path.LastIndexOf('/');
                         PlayerPrefs.SetString(preference, slash < 0 ? "" : path.Substring(0, slash)); PlayerPrefs.Save();
-                        if (entry.path != viewport.LoadedModelPath) _ = viewport.LoadModel(backend.SourceFolder, entry.path);
                         overlay.RemoveFromHierarchy(); ClosePanel();
+                        _ = LoadCharacterWithComments(entry.path);
                     }, grid); button.AddToClassList("picker-item");
                     previews.Bind(button, entry.path);
                 }
-                foreach (string child in folders.Reverse())
+                if (tiles.Count > pageSize)
                 {
-                    string next = prefix + child;
-                    var button = new Button(() => { folder = next; render(); }) { text = "▣\n" + child };
-                    button.AddToClassList("picker-item"); grid.Insert(0, button);
+                    Button(SakuraLocalization.L("studio.picker.previous", "Previous"), () => { page--; render(); }, pages).SetEnabled(first > 0);
+                    Label(string.Format(SakuraLocalization.L("studio.picker.pageRange", "{0}–{1} of {2}"), first + 1, last, tiles.Count), "picker-page-range", pages);
+                    Button(SakuraLocalization.L("studio.picker.next", "Next"), () => { page++; render(); }, pages).SetEnabled(last < tiles.Count);
                 }
             };
-            find.RegisterValueChangedCallback(args => render()); render();
+            IVisualElementScheduledItem searchRefresh = null;
+            find.RegisterValueChangedCallback(_ =>
+            {
+                searchRefresh?.Pause();
+                searchRefresh = find.schedule.Execute(() => { page = 0; render(); }).StartingIn(120);
+            });
+            render();
+        }
+
+        private void DisplayCatalog(CharacterEntry[] entries)
+        {
+            bool changed = catalog.Length != entries.Length;
+            for (int i = 0; !changed && i < entries.Length; i++)
+                changed = catalog[i].path != entries[i].path || catalog[i].name != entries[i].name || catalog[i].format != entries[i].format;
+            catalog = entries;
+            if (!SakuraInstances.IsSecondary)
+            {
+                if (thumbnailWorker == null)
+                {
+                    var owner = new GameObject("Sakura thumbnail worker") { hideFlags = HideFlags.HideAndDontSave };
+                    owner.transform.SetParent(transform, false);
+                    thumbnailWorker = owner.AddComponent<SakuraLocalPreviews>();
+                }
+                thumbnailWorker.SetSource(backend.SourceFolder);
+            }
+            if (changed && CurrentPanel == "Character" && !panel.ClassListContains("panel-closed")) ShowPanel("Character");
         }
 
         private void ReceiveCatalog(CharacterEntry[] entries)
         {
-            catalog = entries;
-            if (CurrentPanel == "Character" && !panel.ClassListContains("panel-closed")) ShowPanel("Character");
+            catalogFailed = false;
+            DisplayCatalog(entries);
             if (!initialCatalog) return;
             initialCatalog = false;
             if (!SakuraInstances.IsSecondary && !viewport.HasAvatar && !viewport.Loading)
@@ -1301,8 +1970,11 @@ namespace Sakura.Unity
                 if (CurrentPanel == "Character")
                 {
                     RefreshCatalogSelectionLabels();
+                    SyncCharacterZoom();
+                    RefreshPmxCommentsButton();
                     var report = panelBody.Q<Label>("model-import-details");
-                    if (report != null) report.text = viewport.ImportReport ?? "Model report unavailable.";
+                    if (report != null) report.text = ImportHealthText();
+                    if (panelBody.Q("model-repair-controls") is VisualElement repairs) BuildCharacterRepair(repairs);
                 }
                 else if (CurrentPanel == "Model Settings" || CurrentPanel == "Expressions & hotkeys") ShowPanel(CurrentPanel);
             }
@@ -1331,9 +2003,8 @@ namespace Sakura.Unity
         }
         private async void ReceiveImportedModel(string path)
         {
-            if (viewport.Loading) { SetStatus(SakuraLocalization.L("studio.status.waitModel", "Wait for the current model to finish loading, then select the imported model.")); return; }
             ClosePanel();
-            await viewport.LoadModel(backend.SourceFolder, path);
+            await LoadCharacterWithComments(path);
             if (this == null) return;
             ShowPanel("Character");
             var report = panelBody.Q<Foldout>("model-import-report");
@@ -1343,21 +2014,62 @@ namespace Sakura.Unity
                 report.Q<Label>("model-import-details").text = viewport.LastImportError;
         }
         private void SetStatus(string text) { if (status != null) status.text = text; }
+        private const string StartupGreetingName = "startup-greeting";
+        private static bool CanRestoreChatHistory(VisualElement content) => content != null &&
+            !content.Children().Any(child => child.name != StartupGreetingName &&
+                (child.ClassListContains("user-message") || child.ClassListContains("message")));
+
+        private void ReceiveStartupGreeting(string text)
+        {
+            AddChatBubble(text, false).name = StartupGreetingName;
+            typingIndicator?.BringToFront();
+            messages.schedule.Execute(() => messages.scrollOffset = new Vector2(0, float.MaxValue));
+        }
+
         private void LoadChatHistory()
         {
+            historyLoading = true;
             backend.LoadChatHistory((items, error) =>
             {
-                if (this == null || error != null || items == null || items.Count == 0 || messages == null || messages.contentContainer.childCount > 0) return;
+                if (this == null) return;
+                historyLoading = false;
+                if (error != null) { nextHistoryLoad = Time.unscaledTime + 15f; return; }
+                historyLoaded = true;
+                if (items == null || items.Count == 0 || !CanRestoreChatHistory(messages?.contentContainer)) return;
                 foreach (var item in items.OfType<JObject>())
                 {
                     string role = (string)item["role"], text = (string)item["text"];
                     if (string.IsNullOrWhiteSpace(text)) continue;
-                    Label(text, role == "user" ? "user-message" : "message", messages.contentContainer);
+                    AddChatBubble(text, role == "user");
                 }
+                messages.contentContainer.Q(StartupGreetingName)?.BringToFront();
+                typingIndicator?.BringToFront();
                 messages.schedule.Execute(() => messages.scrollOffset = new Vector2(0, float.MaxValue));
             });
         }
-        private void ReceiveReply(string text) { Label(text, "message", messages.contentContainer); SetStatus(text); messages.schedule.Execute(() => messages.scrollOffset = new Vector2(0, float.MaxValue)); }
+        private VisualElement AddChatBubble(string text, bool user)
+        {
+            var bubble = Element(user ? "user-message" : "message", messages.contentContainer);
+            bubble.AddToClassList("desktop-chat-bubble");
+            var label = Label(text, "desktop-chat-text", bubble);
+            label.enableRichText = false;
+            label.focusable = true;
+            label.selection.isSelectable = true;
+            string CopyLabel() => SakuraLocalization.L("studio.chat.copyMessage", "Copy message");
+            void Copy()
+            {
+                GUIUtility.systemCopyBuffer = label.text;
+                SetStatus(SakuraLocalization.L("studio.chat.messageCopied", "Message copied."));
+            }
+            var copy = LocalizedButton("studio.chat.copy", "Copy", Copy, bubble);
+            copy.name = "copy-chat-message";
+            copy.AddToClassList("chat-copy-message");
+            LocalizeTooltip(copy, "studio.chat.copyMessage", "Copy message");
+            bubble.AddManipulator(new ContextualMenuManipulator(evt => evt.menu.AppendAction(CopyLabel(), _ => Copy())));
+            return bubble;
+        }
+
+        private void ReceiveReply(string text) { AddChatBubble(text, false); SetStatus(text); messages.schedule.Execute(() => messages.scrollOffset = new Vector2(0, float.MaxValue)); }
 
         private void BuildTypingIndicator()
         {
@@ -1441,13 +2153,21 @@ namespace Sakura.Unity
             messages.contentContainer.Add(details);
             messages.schedule.Execute(() => messages.scrollOffset = new Vector2(0, float.MaxValue));
         }
-        private void ReceiveTranscript(string text) { Label(text, "user-message", messages.contentContainer); }
+        private void ReceiveUserMessage(string text)
+        {
+            AddChatBubble(text, true);
+            typingIndicator?.BringToFront();
+        }
+        private void ReceiveDictation(string text)
+        {
+            if (chatInput?.panel == null) return;
+            chatInput.value = SakuraVoice.AppendDraft(chatInput.value, text);
+        }
         private void ApplyAvatarReply(Newtonsoft.Json.Linq.JObject reply)
         {
             ShowEvidence(reply);
             if (CurrentMode == "Companion" && avatarActions != null)
             {
-                int revision = ++replyVisualRevision;
                 string taskId = (string)reply["agent_task"]?["id"];
                 if (SakuraAgentPanel.ValidId(taskId))
                 {
@@ -1471,17 +2191,6 @@ namespace Sakura.Unity
                 if (reply["avatar_expression"] is Newtonsoft.Json.Linq.JObject expression
                     && viewport.AvatarRoot?.GetComponent<SakuraAvatarExpressions>()?.ApplyByLabel(expression) != true)
                     SetStatus(SakuraLocalization.L("studio.status.expressionUnavailable", "That expression is unavailable or has an ambiguous name. Choose one in Expressions & hotkeys."));
-                if (reply["avatar_expression"] == null && viewport.AvatarRoot != null)
-                {
-                    var model = viewport.AvatarRoot;
-                    backend.Api("/api/settings", null, (json, error) =>
-                    {
-                        if (error != null || this == null || CurrentMode != "Companion" || revision != replyVisualRevision || model != viewport.AvatarRoot) return;
-                        var settings = Newtonsoft.Json.Linq.JObject.Parse(json);
-                        string choice = settings.Value<string>("avatar_emotion") ?? "auto";
-                        model.GetComponent<SakuraAvatarExpressions>()?.SetReplyMood(choice == "auto" ? reply.Value<string>("emotion") : choice);
-                    });
-                }
                 avatarActions.TrackingOwnsMotion = tracking != null && tracking.Source != SakuraTracking.InputSource.Off;
                 avatarActions.Dispatch(reply);
             }
@@ -1499,6 +2208,7 @@ namespace Sakura.Unity
         }
         private void ApplyLanguage(string _)
         {
+            recoveryKey = null;
             foreach (var action in localized.ToArray()) action();
             if (typingIndicator != null) typingIndicator.tooltip = SakuraLocalization.L("studio.chat.typing", "Sakura is typing…");
             if (heading != null) heading.text = PanelTitle(CurrentPanel);
@@ -1513,6 +2223,7 @@ namespace Sakura.Unity
         {
             "Character" => SakuraLocalization.L("studio.heading.models", "Models"),
             "Camera" => SakuraLocalization.L("studio.heading.camera", "Camera & tracking"),
+            "Screen & games" => SakuraLocalization.L("studio.heading.screenGames", "Screen & games"),
             "Background" => SakuraLocalization.L("studio.heading.background", "Background & stage items"),
             "Voice & speech" => SakuraLocalization.L("studio.dock.voice", "Voice & speech"),
             "Model Settings" => SakuraLocalization.L("studio.dock.modelSettings", "Model Settings"),
@@ -1529,8 +2240,7 @@ namespace Sakura.Unity
         private Label LocalizedLabel(string key, string fallback, string css, VisualElement parent)
         {
             var label = new Label(); label.AddToClassList(css); parent.Add(label);
-            localized.Add(() => label.text = SakuraLocalization.L(key, fallback));
-            label.text = SakuraLocalization.L(key, fallback);
+            BindLocalization(label, () => label.text = SakuraLocalization.L(key, fallback));
             return label;
         }
 
@@ -1540,21 +2250,26 @@ namespace Sakura.Unity
             button.style.unityFontDefinition = FontDefinition.FromFont(Resources.Load<Font>("Sakura/Fonts/DMSans-Semibold"));
             button.style.unityFontStyleAndWeight = FontStyle.Normal;
             parent.Add(button);
-            localized.Add(() => button.text = SakuraLocalization.L(key, fallback));
-            button.text = SakuraLocalization.L(key, fallback);
+            BindLocalization(button, () => button.text = SakuraLocalization.L(key, fallback));
             return button;
         }
 
         private void LocalizeTooltip(VisualElement element, string key, string fallback)
         {
-            localized.Add(() => element.tooltip = SakuraLocalization.L(key, fallback));
-            element.tooltip = SakuraLocalization.L(key, fallback);
+            BindLocalization(element, () => element.tooltip = SakuraLocalization.L(key, fallback));
         }
 
         private void LocalizePlaceholder(TextField field, string key, string fallback)
         {
-            localized.Add(() => field.textEdition.placeholder = SakuraLocalization.L(key, fallback));
-            field.textEdition.placeholder = SakuraLocalization.L(key, fallback);
+            BindLocalization(field, () => field.textEdition.placeholder = SakuraLocalization.L(key, fallback));
+        }
+
+        private void BindLocalization(VisualElement element, Action update)
+        {
+            if (element.panel != null) localized.Add(update);
+            update();
+            element.RegisterCallback<AttachToPanelEvent>(_ => { localized.Add(update); update(); });
+            element.RegisterCallback<DetachFromPanelEvent>(_ => localized.Remove(update));
         }
 
         private static VisualElement Element(string css, VisualElement parent) { var element = new VisualElement(); element.AddToClassList(css); parent.Add(element); return element; }
@@ -1563,9 +2278,12 @@ namespace Sakura.Unity
 
         private void OnDisable()
         {
+            commandShortcut?.Dispose();
             hideShortcut?.Dispose();
             transparencyShortcut?.Dispose();
             if (nativeWindow != null) nativeWindow.VisibilityShortcut -= HandleVisibilityShortcut;
+            panelMotion?.Pause();
+            chromeMotion?.Pause();
             splashAnimation?.Pause();
             voicePoll?.Pause();
             if (nativeWindow != null) nativeWindow.Changed -= UpdateWindowTransparency;
@@ -1574,14 +2292,18 @@ namespace Sakura.Unity
             PanelsHidden?.Invoke();
             if (backend == null) return;
             if (viewport != null) viewport.ModelChanged -= ReceiveModelChanged;
+            if (viewport != null) viewport.ZoomChanged -= SyncCharacterZoom;
             backend.CatalogReceived -= ReceiveCatalog;
+            backend.CachedCatalogReceived -= DisplayCatalog;
+            backend.CatalogFailed -= HandleCatalogFailure;
             backend.StatusChanged -= SetStatus;
             backend.ReplyReceived -= ReceiveReply;
+            backend.StartupGreetingReceived -= ReceiveStartupGreeting;
             backend.AwaitingReplyChanged -= SetTyping;
             backend.ModelImported -= ReceiveImportedModel;
             backend.ReplyDataReceived -= ApplyAvatarReply;
             if (tracking != null) tracking.PhoneModelRequested -= OpenPhoneModelPicker;
-            if (voice != null) { voice.TranscriptReceived -= ReceiveTranscript; voice.StatusChanged -= SetStatus; voice.ListeningChanged -= UpdateMicrophone; }
+            if (voice != null) { voice.TranscriptReceived -= ReceiveUserMessage; voice.DictationReceived -= ReceiveDictation; voice.StatusChanged -= SetStatus; voice.ListeningChanged -= UpdateMicrophone; }
         }
     }
 }

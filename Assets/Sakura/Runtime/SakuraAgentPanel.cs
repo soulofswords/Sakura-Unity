@@ -18,8 +18,9 @@ namespace Sakura.Unity
         private readonly Label status;
         private readonly VisualElement computerActivity;
         private readonly TextField goal, workspace;
-        private readonly DropdownField provider, access;
+        private readonly DropdownField provider, access, shellScope;
         private readonly Toggle autoContinue;
+        private readonly Toggle readOnly;
         private readonly VisualElement composer, inspector;
         private readonly Dictionary<string, Button> pageButtons = new Dictionary<string, Button>();
         private readonly List<string> attachedSkills = new List<string>();
@@ -38,8 +39,6 @@ namespace Sakura.Unity
         private Action<string> pendingReply;
         private int taskRevision, viewRevision;
         private bool taskLoading, activityLoading;
-        private bool policyBusy;
-        private int policyRevision;
         private string approvalPolicy = "ask";
 
         public SakuraAgentPanel(SakuraBackend backend, VisualElement parent, Action close)
@@ -48,7 +47,10 @@ namespace Sakura.Unity
             owner = new VisualElement { name = "agent-workspace" }; owner.AddToClassList("agent-workspace"); parent.Add(owner);
             var stylesheet = Resources.Load<StyleSheet>("Sakura/Agent");
             if (stylesheet != null) owner.styleSheets.Add(stylesheet);
-            var sidebar = new ScrollView { name = "agent-sidebar", horizontalScrollerVisibility = ScrollerVisibility.Hidden }; sidebar.AddToClassList("agent-navigation"); owner.Add(sidebar);
+            var sidebar = new ScrollView { name = "agent-sidebar", horizontalScrollerVisibility = ScrollerVisibility.Hidden };
+            sidebar.AddToClassList("agent-navigation");
+            sidebar.AddToClassList("picker-results");
+            owner.Add(sidebar);
             navigation = sidebar.contentContainer;
             Text("Sakura Agent", navigation, "card-title");
             Button("+ New task", NewTask, navigation).name = "agent-new-task";
@@ -58,6 +60,8 @@ namespace Sakura.Unity
                 string page = name;
                 var button = Button(page, () => SelectTab(page), navigation);
                 button.AddToClassList("agent-page"); AddNavigationIcon(button, page); pageButtons[page] = button;
+                SakuraUiImpact.Attach(button);
+                button.clicked += () => SakuraUiImpact.Play(button);
             }
             Text("Recent tasks", navigation, "agent-sidebar-heading");
             taskList = new VisualElement { name = "agent-recent-tasks" }; navigation.Add(taskList);
@@ -79,20 +83,35 @@ namespace Sakura.Unity
             goal = new TextField { multiline = true }; goal.name = "agent-goal"; goal.textEdition.placeholder = "What would you like to work on?"; composer.Add(goal);
             var options = new Foldout { text = "Task settings · workspace & skills", value = false, name = "agent-task-options" }; composer.Add(options);
             var optionsScroll = new ScrollView(); optionsScroll.AddToClassList("agent-task-options-scroll"); options.Add(optionsScroll);
+            Text(PlatformCapabilities(), optionsScroll, "description");
             workspace = new TextField("Workspace folder on this PC") { value = PlayerPrefs.GetString("sakura-agent-workspace", "") }; workspace.name = "agent-workspace-path"; optionsScroll.Add(workspace);
+            readOnly = new Toggle("Read-only workspace task") { name = "agent-read-only" };
+            readOnly.tooltip = "Inspect local files and answer in chat. Blocks edits, shell commands, and connectors for this task.";
+            optionsScroll.Add(readOnly);
+            shellScope = new DropdownField("Shell execution", new List<string> { "Host commands permitted by task approvals", "Docker only" }, 0);
+            shellScope.name = "agent-shell-scope";
+            optionsScroll.Add(shellScope);
+            var shellHelp = Text("Docker only limits shell commands. Other approved tools and connectors run with their own permissions.", optionsScroll, "description");
+            readOnly.RegisterValueChangedCallback(change =>
+            {
+                shellScope.SetEnabled(!change.newValue);
+                shellHelp.style.display = change.newValue ? DisplayStyle.None : DisplayStyle.Flex;
+            });
             Text("Reusable skills", optionsScroll, "description");
             skillChoices = new VisualElement { name = "agent-selected-skills" }; optionsScroll.Add(skillChoices);
             Text("Choose up to eight skills, or leave the selection empty for automatic matching.", optionsScroll, "description");
             Button("Use Teacher mode for tasks", () => backend.Api("/api/settings", "{\"conversation_mode\":\"teacher\"}", (_, error) => { if(alive) status.text = error ?? "Teacher mode enabled."; }), optionsScroll);
             var buttons = Row(composer);
-            access = new DropdownField(new List<string> { "Ask for approval", "Approve for me", "Full access" }, 0); access.name = "agent-access"; access.tooltip = "Action approval level"; buttons.Add(access);
+            access = new DropdownField(new List<string> { "Ask for approval", "Approve for me", "Full access" }, 0); access.name = "agent-access";
+            access.tooltip = "Approval policy for the next task. Local programs use your OS permissions. Clipboard reads always need approval.";
+            buttons.Add(access);
             access.RegisterValueChangedCallback(_ => ChangePolicy(Access, null));
             autoContinue = new Toggle { value = false }; autoContinue.name = "agent-auto-continue"; autoContinue.style.display = DisplayStyle.None; buttons.Add(autoContinue);
             var execution = Row(buttons); execution.AddToClassList("agent-execution-mode");
             approvalMode = Button("Approval", () => ChangePolicy("ask", false), execution); approvalMode.name = "agent-run-approval";
-            automaticMode = Button("Auto", () => ChangePolicy("full", true), execution); automaticMode.name = "agent-run-auto";
-            approvalMode.tooltip = "Review each action before it runs";
-            automaticMode.tooltip = "Automatically plan and run task steps with full access";
+            automaticMode = Button("Auto", () => ChangePolicy("balanced", true), execution); automaticMode.name = "agent-run-auto";
+            approvalMode.tooltip = "Request approval for changes in this task";
+            automaticMode.tooltip = "Automatically advance through allowed steps and pause for approvals";
             provider = new DropdownField(new List<string> { "Current Companion model" }, 0); provider.name = "agent-provider"; provider.tooltip = "Planning AI"; buttons.Add(provider);
             Button("Send", SendMessage, buttons).name = "agent-send";
             var start = Button("Start task", StartTask, buttons); start.name = "agent-start"; start.AddToClassList("agent-primary");
@@ -112,7 +131,6 @@ namespace Sakura.Unity
             owner.schedule.Execute(PollComputerActivity).Every(500);
             Render();
             Refresh();
-            ReadPolicy();
         }
 
         private bool Archived => selected?.Value<bool?>("archived") == true;
@@ -134,39 +152,18 @@ namespace Sakura.Unity
         {
             inspector.style.display = tab == "Tasks" && selected != null && !owner.ClassListContains("agent-tight") ? DisplayStyle.Flex : DisplayStyle.None;
         }
-        private void ReadPolicy()
-        {
-            int revision = policyRevision;
-            backend.AgentApi("/api/agent/approval-policy", null, (json, error) =>
-            {
-                if (!alive || revision != policyRevision) return;
-                if (error != null) { status.text = error; return; }
-                try { ApplyPolicy((string)JObject.Parse(json)["mode"], null, true); }
-                catch (JsonException) { status.text = "The Agent returned an invalid approval policy."; }
-            });
-        }
         private void ChangePolicy(string mode, bool? continuation)
         {
-            if (policyBusy) return;
-            policyBusy = true; policyRevision++;
-            access.SetEnabled(false); approvalMode.SetEnabled(false); automaticMode.SetEnabled(false);
-            backend.AgentApi("/api/agent/approval-policy", new JObject { ["mode"] = mode }.ToString(), (json, error) =>
-            {
-                if (!alive) return;
-                policyBusy = false;
-                access.SetEnabled(true); approvalMode.SetEnabled(true); automaticMode.SetEnabled(true);
-                if (error != null) { ApplyPolicy(approvalPolicy, null); status.text = error; return; }
-                try { ApplyPolicy((string)JObject.Parse(json)["mode"], continuation); status.text = "Approval settings saved."; }
-                catch (JsonException) { ApplyPolicy(approvalPolicy, null); status.text = "The Agent returned an invalid approval policy."; }
-            });
+            ApplyPolicy(mode, continuation);
+            status.text = "Approval policy set for the next task.";
         }
-        private void ApplyPolicy(string mode, bool? continuation, bool initial = false)
+        private void ApplyPolicy(string mode, bool? continuation)
         {
             approvalPolicy = mode == "balanced" || mode == "full" ? mode : "ask";
             access.SetValueWithoutNotify(access.choices[Array.IndexOf(new[] { "ask", "balanced", "full" }, approvalPolicy)]);
-            if (continuation.HasValue || initial) autoContinue.SetValueWithoutNotify(continuation ?? approvalPolicy == "full");
+            autoContinue.SetValueWithoutNotify(continuation ?? approvalPolicy != "ask");
             approvalMode.EnableInClassList("agent-mode-selected", !autoContinue.value && approvalPolicy == "ask");
-            automaticMode.EnableInClassList("agent-mode-selected", autoContinue.value && approvalPolicy == "full");
+            automaticMode.EnableInClassList("agent-mode-selected", autoContinue.value && approvalPolicy == "balanced");
         }
 
         private void Request(string route, JObject body, Action<JToken> done, string method = null)
@@ -191,8 +188,16 @@ namespace Sakura.Unity
                 {
                     string id = (string)run["id"], title = (string)run["title"] ?? (string)run["goal"] ?? "Task";
                     if (!ValidId(id)) continue;
-                    var entry = Button((run.Value<bool?>("pinned") == true ? "● " : "") + title + "\n" + (string)run["status"], () => { SelectTab("Tasks"); LoadTask(id); }, taskList);
+                    string summary = string.Join(" ", title.Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
+                    if (summary.Length == 0) summary = "Task";
+                    string taskStatus = ((string)run["status"] ?? "").Replace('_', ' ');
+                    var entry = Button("", () => { SelectTab("Tasks"); LoadTask(id); }, taskList);
+                    entry.tooltip = title;
                     entry.AddToClassList("agent-task-row");
+                    var name = Text((run.Value<bool?>("pinned") == true ? "● " : "") + summary, entry, "agent-task-row-title");
+                    name.enableRichText = false;
+                    var stateLabel = Text(taskStatus, entry, "agent-task-row-status");
+                    stateLabel.enableRichText = false;
                 }
                 string chosen = Provider;
                 providerIds.Clear(); providerIds.Add("current"); var labels = new List<string> { "Current Companion model" };
@@ -218,9 +223,15 @@ namespace Sakura.Unity
         }
         private string Provider => providerIds[Mathf.Clamp(provider.index, 0, providerIds.Count - 1)];
         private string Access => new[] { "ask", "balanced", "full" }[Mathf.Clamp(access.index,0,2)];
-        public static JObject BuildTaskRequest(string goal, string workspace, bool autoContinue)
+        private static string PlatformCapabilities() => Application.platform switch
         {
-            return new JObject { ["goal"] = goal, ["workspace"] = workspace, ["auto_continue"] = autoContinue };
+            RuntimePlatform.WindowsEditor or RuntimePlatform.WindowsPlayer => "Windows supports local PowerShell and desktop input. Docker and SSH require separate setup.",
+            RuntimePlatform.OSXEditor or RuntimePlatform.OSXPlayer => "macOS supports desktop capture. Use a configured Docker or SSH backend for shell commands.",
+            _ => "Use workspace tools or a configured Docker or SSH backend. Native screen capture and desktop input are unavailable here."
+        };
+        public static JObject BuildTaskRequest(string goal, string workspace, bool autoContinue, string approval = "ask", string shell = "host_allowed", bool readOnly = false)
+        {
+            return new JObject { ["goal"] = goal, ["workspace"] = workspace, ["auto_continue"] = autoContinue, ["approval_mode"] = approval, ["shell_scope"] = shell, ["read_only"] = readOnly };
         }
         public static JObject BuildRuntimeInstallRequest(string engine, string accelerator)
         {
@@ -229,10 +240,11 @@ namespace Sakura.Unity
         }
         private void StartTask()
         {
-            if (busy || policyBusy || backend.Busy || pendingReply != null) return;
+            if (busy || backend.Busy || pendingReply != null) return;
             if(string.IsNullOrWhiteSpace(goal.value) || string.IsNullOrWhiteSpace(workspace.value)) { owner.Q<Foldout>("agent-task-options").value = true; status.text = "Describe the task and choose an existing workspace folder."; return; }
             busy = true; status.text = "Creating task…";
-            Request("/api/agent/tasks", BuildTaskRequest(goal.value, workspace.value, autoContinue.value), value =>
+            var request = BuildTaskRequest(goal.value, workspace.value, autoContinue.value, approvalPolicy, shellScope.index == 1 ? "docker_only" : "host_allowed", readOnly.value);
+            Request("/api/agent/tasks", request, value =>
             {
                 selected = (JObject)value; tab = "Tasks"; busy = false;
                 PlayerPrefs.SetString("sakura-agent-workspace", workspace.value); PlayerPrefs.Save(); goal.value = "";
@@ -259,6 +271,14 @@ namespace Sakura.Unity
             backend.SendChat(text, task);
         }
         public void OpenTask(string id) { if (!alive || !ValidId(id)) return; SelectTab("Tasks"); LoadTask(id); }
+
+        internal void DraftHelpTask(string instructions)
+        {
+            if (!string.IsNullOrWhiteSpace(goal.value)) { SelectTab("Tasks"); status.text = "Finish or clear your current draft before starting a help task."; return; }
+            NewTask();
+            goal.value = instructions;
+            goal.Focus();
+        }
         private void LoadTask(string id, bool render = true)
         {
             if (!ValidId(id) || !render && taskLoading) return;
@@ -301,7 +321,7 @@ namespace Sakura.Unity
             string id = (string)selected["id"];
             int revision = taskRevision;
             Request("/api/agent/tasks/" + id + "/" + action, body ?? new JObject(), value =>
-            { busy = false; if (revision != taskRevision || (string)selected?["id"] != id) return; if((string)value["id"] == id) selected = (JObject)value; else LoadTask(id); status.text = "Ready"; Render(); if (action == "pin" || action == "rename") Refresh(); });
+            { busy = false; if (revision != taskRevision || (string)selected?["id"] != id) return; if((string)value["id"] == id) selected = (JObject)value; else LoadTask(id); status.text = (string)selected?["status"] == "awaiting_approval" ? "Review the proposed action below." : "Ready"; Render(); if (action == "pin" || action == "rename") Refresh(); });
         }
         private void PollComputerActivity()
         {
@@ -365,23 +385,47 @@ namespace Sakura.Unity
             if (tab == "Task history") { BuildHistory(); return; }
             if (selected == null) { Text("What would you like to work on?",content,"agent-empty-title"); Text("Talk to Sakura below, or choose a workspace in Task settings to start a task.",content,"description"); return; }
             Text((string)selected["title"] ?? (string)selected["goal"], content, "agent-task-title");
-            Text((Archived ? "Archived · " : "") + (string)selected["status"] + " · " + (string)selected["workspace"], content,"description");
+            bool needsOutcome = (string)selected["status"] == "needs_reconciliation";
+            Text((Archived ? "Archived · " : "") + (needsOutcome ? "Outcome unknown" : (string)selected["status"]) + " · " + (string)selected["workspace"], content,"description");
+            if (selected.Value<bool?>("read_only") == true) Text("Read-only task · Local file inspection only", content, "description");
+            else Text("Approvals: " + ((string)selected["approval_mode"] ?? "inherited") + " · Shell: " + ((string)selected["shell_scope"] == "docker_only" ? "Docker only" : "host permitted"), content, "description");
             if (!string.IsNullOrEmpty((string)selected["summary"])) Text((string)selected["summary"], content,"agent-assistant-message");
             BuildInspector();
             var actions = Row(content);
             actions.AddToClassList("agent-task-controls");
             if (!Archived)
             {
-                Button("Suggest next step", () => Plan("plan",PlannerOptions()),actions);
-                Button("Pause",()=>Plan("pause"),actions);
-                Button("Resume +25",()=> { var options = PlannerOptions(); options["additional_steps"] = 25; Plan("resume",options); },actions);
+                Button("Suggest next step", () => Plan("plan",PlannerOptions()),actions).SetEnabled(!needsOutcome);
+                Button("Pause",()=>Plan("pause"),actions).SetEnabled(!needsOutcome);
+                Button("Resume +25",()=> { var options = PlannerOptions(); options["additional_steps"] = 25; Plan("resume",options); },actions).SetEnabled(!needsOutcome);
                 Button("Cancel task",()=>Plan("cancel"),actions);
                 Button(selected.Value<bool?>("pinned") == true ? "Unpin" : "Pin", () => Plan("pin", new JObject { ["pinned"] = selected.Value<bool?>("pinned") != true }),actions);
                 var rename = new Foldout { text = "Rename task" }; content.Add(rename);
                 var title = Input("Task name", (string)selected["title"] ?? (string)selected["goal"], parent: rename);
                 Button("Save name", () => Plan("rename", new JObject { ["title"] = title.value }), rename);
+                if (selected.Value<bool?>("read_only") != true && selected["parent_id"]?.Type != JTokenType.String && ((string)selected["status"] == "ready" || (string)selected["status"] == "failed"))
+                {
+                    var delegateTasks = new Foldout { text = "Delegate to subagents", name = "agent-delegate" }; content.Add(delegateTasks);
+                    Text("Enter 2–4 independent tasks, one per line. Each worker uses this workspace. Review the delegation before starting the workers.", delegateTasks, "description");
+                    var goals = Input("Worker tasks", multiline: true, parent: delegateTasks);
+                    var message = Text("", delegateTasks, "description");
+                    var review = Button("Review delegation", () =>
+                    {
+                        var lines = (goals.value ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                            .Select(line => line.Trim()).Where(line => line.Length > 0).ToArray();
+                        if (lines.Length < 2 || lines.Length > 4 || lines.Any(line => line.Length < 3 || line.Length > 2000))
+                        { message.text = "Enter 2–4 tasks, with 3–2,000 characters per line."; return; }
+                        Plan("delegate", new JObject { ["provider"] = Provider, ["goals"] = new JArray(lines) });
+                    }, delegateTasks);
+                    review.SetEnabled(!busy);
+                }
             }
-            Button("Start a similar task", () => { string text = (string)selected["goal"], folder = (string)selected["workspace"]; NewTask(); goal.value = text; workspace.value = folder; },actions);
+            Button("Start a similar task", () => { string text = (string)selected["goal"], folder = (string)selected["workspace"]; bool wasReadOnly = selected.Value<bool?>("read_only") == true; NewTask(); goal.value = text; workspace.value = folder; readOnly.value = wasReadOnly; },actions);
+            Button("Copy task handoff", () =>
+            {
+                GUIUtility.systemCopyBuffer = BuildTaskHandoff(selected);
+                status.text = "Task handoff copied. Review it before sharing.";
+            }, actions);
             string taskId = (string)selected["id"];
             bool archived = Archived;
             Button(archived ? "Forget archived session" : "Delete task", () => Confirm("Delete this saved task record?", () => Request((archived ? "/api/agent/history/" : "/api/agent/tasks/") + taskId, null, _ => { if ((string)selected?["id"] == taskId) NewTask(); Refresh(); }, "DELETE"), content),actions);
@@ -392,12 +436,42 @@ namespace Sakura.Unity
             foreach (var step in steps)
             {
                 bool pending = (string)step["status"] == "pending" && !Archived;
-                var fold = new Foldout { text = (string)step["tool"] + " · " + (string)step["status"], value = pending };
-                (pending ? content : activity).Add(fold);
+                bool unknown = (string)step["status"] == "outcome_unknown";
+                var fold = new Foldout { text = (string)step["tool"] + " · " + (unknown ? "Outcome unknown" : (string)step["status"]), value = pending || unknown };
+                (pending || unknown ? content : activity).Add(fold);
+                if (unknown && needsOutcome && !Archived)
+                {
+                    Text("Check the target file or service. Record what you found before continuing. Neither choice runs the action.", fold, "description");
+                    if (step["expected_output_sha256"]?.Type == JTokenType.String)
+                        Button("Check file on disk", () => Plan("verify-outcome", new JObject { ["step_id"] = (string)step["id"] }), fold);
+                    var evidence = Input("What did you verify?", multiline: true, parent: fold);
+                    void RecordOutcome(string outcome)
+                    {
+                        string explanation = (evidence.value ?? "").Trim();
+                        if (explanation.Length < 3 || explanation.Length > 1000) { status.text = "Describe your evidence in 3–1,000 characters."; return; }
+                        Plan("reconcile", new JObject { ["step_id"] = (string)step["id"], ["outcome"] = outcome, ["evidence"] = explanation });
+                    }
+                    var outcomes = Row(fold);
+                    Button("Verified it happened", () => RecordOutcome("applied"), outcomes);
+                    Button("Verified it did not happen", () => RecordOutcome("not_applied"), outcomes);
+                }
                 if (pending) fold.AddToClassList("agent-approval");
                 Text((string)step["reason"] ?? "",fold,"description");
+                if (pending && step["preview"] is JObject reviewDetails)
+                {
+                    if (reviewDetails["warning"]?.Type == JTokenType.String)
+                        Text((string)reviewDetails["warning"], fold, "description").enableRichText = false;
+                    if ((string)step["tool"] == "agents.delegate")
+                        Text($"{reviewDetails["workers"]} workers · {reviewDetails["ai"]}\nWorkspace: {reviewDetails["workspace"]}", fold, "description").enableRichText = false;
+                }
                 Text(step["arguments"]?.ToString(Formatting.Indented) ?? "",fold,"agent-code");
                 Text(step["result"]?.ToString(Formatting.Indented) ?? (string)step["error"] ?? "",fold,"agent-code");
+                if (!Archived && (string)step["tool"] == "agents.delegate" && (step["result"] as JObject)?["children"] is JArray workers)
+                    foreach (var worker in workers.OfType<JObject>())
+                    {
+                        string childId = (string)worker["id"];
+                        if (ValidId(childId)) Button("Open subagent · " + ((string)worker["status"] ?? "See task") + " · " + (string)worker["goal"], () => OpenTask(childId), fold);
+                    }
                 string pageUrl = ResultPageUrl(step["result"]);
                 if (!Archived && (string)step["status"] == "completed" && ValidPageUrl(pageUrl))
                 {
@@ -416,6 +490,62 @@ namespace Sakura.Unity
                     { bool decision=approve; var choice = Button(approve?"Approve & run":"Reject",()=>Decide(id, taskId, decision),choices); choice.AddToClassList(approve ? "agent-approve" : "agent-reject"); choice.SetEnabled(!busy); }
                 }
             }
+        }
+
+        public static string BuildTaskHandoff(JObject task)
+        {
+            string taskStatus = (string)task["status"] ?? "unknown";
+            string workspace = (string)task["workspace"];
+            var lines = new List<string> { "Sakura Agent task " + (string)task["id"], "Status: " + taskStatus, "", "Recorded steps:" };
+            var sources = new List<string>();
+            var unresolved = new List<string>();
+            foreach (var step in (task["steps"] as JArray ?? new JArray()).OfType<JObject>())
+            {
+                string status = (string)step["status"] ?? "unknown";
+                string state = status.Replace('_', ' ');
+                string name = (string)step["tool"] ?? "unknown tool";
+                string elapsed = step.Value<double?>("seconds") is double seconds ? $" ({seconds:0.##} s)" : "";
+                lines.Add($"- {name}: {state}{elapsed}");
+                var result = step["result"] as JObject;
+                if (result?["exit_code"]?.Type == JTokenType.Integer) lines.Add("  Exit code: " + (int)result["exit_code"]);
+                if (result?.Value<bool?>("verified_by_user") == true) lines.Add("  Outcome recorded by the user.");
+                if (result?.Value<bool?>("verified_by_sakura") == true) lines.Add("  File contents verified by Sakura.");
+                string created = WorkspaceHandoffPath(workspace, result?["created"]);
+                if (created != null) lines.Add("  Created: " + created);
+                if (status != "completed") unresolved.Add($"- {name}: {state}");
+                if (status == "completed" && (name == "files.read" || name == "files.ocr") &&
+                    step["arguments"] is JObject arguments && WorkspaceHandoffPath(workspace, arguments["path"]) is string source &&
+                    !sources.Contains(source, StringComparer.Ordinal))
+                    sources.Add(source);
+            }
+            if (task["steps"] is not JArray { Count: > 0 }) lines.Add("- No steps recorded.");
+            if (sources.Count > 0)
+            {
+                lines.AddRange(new[] { "", "Workspace sources:" });
+                lines.AddRange(sources.Select(source => "- " + source));
+            }
+            if (unresolved.Count > 0 || taskStatus != "completed")
+            {
+                lines.AddRange(new[] { "", "Unresolved work:" });
+                if (taskStatus != "completed") lines.Add("- Task status: " + taskStatus.Replace('_', ' '));
+                lines.AddRange(unresolved);
+            }
+            return string.Join("\n", lines);
+        }
+
+        private static string WorkspaceHandoffPath(string workspace, JToken value)
+        {
+            if (string.IsNullOrWhiteSpace(workspace) || value?.Type != JTokenType.String) return null;
+            string path = (string)value;
+            if (string.IsNullOrWhiteSpace(path) || path.IndexOfAny(new[] { '\0', '\r', '\n' }) >= 0) return null;
+            try
+            {
+                if (!System.IO.Path.IsPathFullyQualified(workspace) || !System.IO.Path.IsPathFullyQualified(path)) return null;
+                string relative = System.IO.Path.GetRelativePath(workspace, path);
+                return relative is "." or ".." || relative.StartsWith("../", StringComparison.Ordinal) ||
+                    relative.StartsWith("..\\", StringComparison.Ordinal) || System.IO.Path.IsPathRooted(relative) ? null : relative;
+            }
+            catch (ArgumentException) { return null; }
         }
 
         private void Decide(string action, string task, bool approve)

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -10,9 +11,57 @@ namespace Sakura.Unity
 {
     public sealed partial class SakuraAgentPanel
     {
+        private void BuildGoogleWorkspaceReadiness()
+        {
+            const string route = "/api/agent/google-workspace/";
+            var foldout = new Foldout { text = "Google Workspace MCP", value = false };
+            content.Add(foldout);
+            Text("Check access to Gmail, Drive, Docs, Sheets and Calendar. This check only lists available tools. Existing Google actions use their current connection.", foldout, "description");
+            var state = new Label { enableRichText = false };
+            state.style.whiteSpace = WhiteSpace.Normal;
+            foldout.Add(state);
+            var client = new TextField("Agent OAuth client ID");
+            var secret = new TextField("Agent OAuth client secret") { isPasswordField = true };
+            foldout.Add(client);
+            foldout.Add(secret);
+
+            void LoadStatus() => Request(route + "status", null, data =>
+            {
+                state.text = data.Value<bool?>("reconnect_required") == true ? "Sign in again." :
+                    data.Value<bool?>("connected") == true ? "Signed in. Run the connection check." :
+                    data.Value<bool?>("configured") == true ? "Ready for Google sign-in." : "Set up an AI-agent OAuth Desktop client first.";
+            });
+
+            Button("Google setup guide", () => Application.OpenURL("https://developers.google.com/workspace/guides/configure-mcp-servers"), foldout);
+            Button("Save OAuth client", () =>
+            {
+                var settings = new JObject { ["client_id"] = client.value?.Trim() ?? "", ["client_secret"] = secret.value ?? "" };
+                secret.SetValueWithoutNotify("");
+                Request(route + "configure", settings, _ => LoadStatus());
+            }, foldout);
+            Button("Sign in with Google", () => Request(route + "connect", new JObject(), data =>
+            {
+                if (Uri.TryCreate((string)data["url"], UriKind.Absolute, out var url) &&
+                    url.Scheme == Uri.UriSchemeHttps && url.Host == "accounts.google.com")
+                {
+                    Application.OpenURL(url.AbsoluteUri);
+                    state.text = "Finish signing in in your browser, then run the connection check.";
+                }
+            }), foldout);
+            Button("Check connection", () => Request(route + "verify", new JObject(), data =>
+            {
+                var services = (data["services"] as JArray ?? new JArray()).OfType<JObject>();
+                state.text = string.Join("\n", services.Select(service => (string)service["service"] + " · " +
+                    (service.Value<bool?>("ok") == true ? service.Value<int>("listed_tools") + " tools found" : (string)service["message"])));
+            }), foldout);
+            Button("Disconnect", () => Request(route + "disconnect", new JObject(), _ => LoadStatus()), foldout);
+            foldout.RegisterValueChangedCallback(change => { if (change.newValue) LoadStatus(); });
+        }
+
         private void BuildIntegrations()
         {
             Text("Accounts, local knowledge and Agent health.", content, "card-title");
+            BuildGoogleWorkspaceReadiness();
 
             var calendar = new Foldout { text = "Google Calendar", value = true }; content.Add(calendar);
             var calendarStatus = new Label(); calendarStatus.style.whiteSpace = WhiteSpace.Normal; calendar.Add(calendarStatus);
@@ -86,8 +135,10 @@ namespace Sakura.Unity
             var knowledge = new Foldout { text = "Local knowledge folders", value = true }; content.Add(knowledge);
             var knowledgeStatus = new Label(); knowledgeStatus.style.whiteSpace = WhiteSpace.Normal; knowledge.Add(knowledgeStatus);
             var knowledgeFolder = new TextField("Folder on this PC"); knowledge.Add(knowledgeFolder);
+            Text("Search text, Word, Excel, PowerPoint and text-based PDF files up to 1 MB each.", knowledge, "description");
             var knowledgeSemantic = new Toggle("Use local meaning search when available"); knowledge.Add(knowledgeSemantic);
             var knowledgeList = new VisualElement(); knowledge.Add(knowledgeList);
+            var indexStatus = new Label { enableRichText = false }; indexStatus.style.whiteSpace = WhiteSpace.Normal; knowledge.Add(indexStatus);
             void LoadKnowledge()
             {
                 Request("/api/agent/knowledge/folders", null, data =>
@@ -107,15 +158,39 @@ namespace Sakura.Unity
             Button("Refresh indexed folders", LoadKnowledge, knowledge);
             Button("Index folder", () => Request("/api/agent/knowledge/folders", new JObject { ["folder"] = (knowledgeFolder.value ?? "").Trim(), ["semantic"] = knowledgeSemantic.value }, result =>
             {
-                knowledgeStatus.text = "Folder indexed. Review the manifest and approve the consent prompt if shown.";
+                var skipped = (result["skipped"] as JArray ?? new JArray()).OfType<JObject>().ToList();
+                indexStatus.text = $"Indexed {(int?)result["indexed"] ?? 0} file(s).";
+                if (skipped.Count > 0)
+                {
+                    indexStatus.text += $" Skipped {skipped.Count}.\n" + string.Join("\n", skipped.Take(5)
+                        .Select(row => (string)row["source"] + " · " + (string)row["reason"]));
+                    if (skipped.Count > 5) indexStatus.text += $"\n{skipped.Count - 5} more skipped.";
+                }
                 LoadKnowledge();
             }), knowledge);
             var knowledgeQuery = new TextField("Search indexed folders"); knowledge.Add(knowledgeQuery);
+            var knowledgeResults = new VisualElement();
             Button("Search folders", () => Request("/api/agent/knowledge/search-folders", new JObject { ["query"] = (knowledgeQuery.value ?? "").Trim() }, data =>
             {
-                var rows = (data["results"] as JArray ?? new JArray()).OfType<JObject>().ToList();
-                knowledgeStatus.text = rows.Count == 0 ? "No matching indexed text." : string.Join(" | ", rows.Take(8).Select(row => ((string)row["text"] ?? "Result") + " · " + ((string)row["source"] ?? "")));
+                knowledgeResults.Clear();
+                var rows = (data["results"] as JArray ?? new JArray()).OfType<JObject>().Take(8).ToList();
+                if (rows.Count == 0) Text("No matching indexed text.", knowledgeResults, "description");
+                foreach (var row in rows)
+                {
+                    string source = (string)row["source"] ?? "";
+                    string folder = (string)row["folder"] ?? "";
+                    string section = (string)row["section"] ?? "";
+                    var result = new VisualElement(); result.AddToClassList("card"); knowledgeResults.Add(result);
+                    var citation = Text(source + (section.Length == 0 ? "" : " · " + section), result, "card-title");
+                    citation.enableRichText = false;
+                    var excerpt = Text((string)row["text"] ?? "", result, "description");
+                    excerpt.enableRichText = false;
+                    if (source.Length > 0 && folder.Length > 0)
+                        Button("Copy source location", () => GUIUtility.systemCopyBuffer = Path.Combine(folder, source)
+                            + (section.Length == 0 ? "" : " · " + section), result);
+                }
             }), knowledge);
+            knowledge.Add(knowledgeResults);
             LoadKnowledge();
 
             var messaging = new Foldout { text = "Discord, Slack & WhatsApp", value = false }; content.Add(messaging);

@@ -30,7 +30,7 @@ namespace Sakura.Unity
         CancellationTokenSource lifetime = new CancellationTokenSource();
         int revision;
         string profileKey;
-        bool characterOnly;
+        bool characterOnly, syncPending;
 
         public void SetCharacterOnly(bool value)
         {
@@ -44,7 +44,7 @@ namespace Sakura.Unity
             foreach (var item in Settings.items) if (item.root != null) Destroy(item.root);
             ++revision; SourceFolder = resolved;
             profileKey = restore ? "sakura-native-stage:" + SourceFolder.ToLowerInvariant() : null;
-            if (!restore) return;
+            if (!restore) { Settings = new Profile(); return; }
             try { Settings = JsonUtility.FromJson<Profile>(PlayerPrefs.GetString(profileKey, "{}")) ?? new Profile(); }
             catch (ArgumentException) { Settings = new Profile(); }
             Settings.items = (Settings.items ?? new List<Item>()).Where(Valid).Take(4).ToList();
@@ -84,7 +84,7 @@ namespace Sakura.Unity
         {
             var item = Selected; if (item == null) return;
             if (item.root != null) Destroy(item.root);
-            Settings.items.Remove(item); Settings.selected = Settings.items.FirstOrDefault()?.id; ++revision; Save();
+            Settings.items.Remove(item); Settings.selected = Settings.items.FirstOrDefault()?.id; Save();
         }
         public void SetTransform(Vector3 position, float scale, float yaw)
         {
@@ -100,28 +100,33 @@ namespace Sakura.Unity
         }
         public async Task Sync()
         {
-            if (Loading || !Settings.enabled) return;
+            if (!Settings.enabled) return;
+            if (Loading) { syncPending = true; return; }
             Loading = true;
             try
             {
-                foreach (var item in Settings.items.ToArray())
+                do
                 {
-                    if (!Settings.enabled || lifetime.IsCancellationRequested) break;
-                    if (item.root != null) continue;
-                    int generation = revision;
-                    GameObject loaded = null;
-                    try
+                    syncPending = false;
+                    foreach (var item in Settings.items.ToArray())
                     {
-                        loaded = await SakuraModelImport.LoadPmx(ResolveAsset(SourceFolder, item.path), lifetime.Token, text => StatusChanged?.Invoke(text));
-                        if (this == null || generation != revision || !Settings.enabled || !Settings.items.Contains(item)) { Destroy(loaded); continue; }
-                        loaded.name = "Stage · " + item.name; loaded.transform.SetParent(transform, false);
-                        foreach (var child in loaded.GetComponentsInChildren<Transform>(true)) child.gameObject.layer = 30;
-                        item.root = loaded; Apply(item); loaded.SetActive(!characterOnly);
-                        StatusChanged?.Invoke("Loaded " + item.name + ". Static scenery; room collision is not automatic.");
+                        if (!Settings.enabled || lifetime.IsCancellationRequested) break;
+                        if (item.root != null || !Settings.items.Contains(item)) continue;
+                        int generation = revision;
+                        GameObject loaded = null;
+                        try
+                        {
+                            loaded = await SakuraModelImport.LoadPmx(ResolveAsset(SourceFolder, item.path), lifetime.Token, text => StatusChanged?.Invoke(text));
+                            if (this == null || generation != revision || !Settings.enabled || !Settings.items.Contains(item)) { Destroy(loaded); continue; }
+                            loaded.name = "Stage · " + item.name; loaded.transform.SetParent(transform, false);
+                            foreach (var child in loaded.GetComponentsInChildren<Transform>(true)) child.gameObject.layer = 30;
+                            item.root = loaded; Apply(item); loaded.SetActive(!characterOnly);
+                            StatusChanged?.Invoke("Loaded " + item.name + ". Static scenery; room collision is not automatic.");
+                        }
+                        catch (OperationCanceledException) { if (loaded != null) Destroy(loaded); }
+                        catch (Exception error) { if (loaded != null) Destroy(loaded); StatusChanged?.Invoke(error.Message); }
                     }
-                    catch (OperationCanceledException) { if (loaded != null) Destroy(loaded); }
-                    catch (Exception error) { if (loaded != null) Destroy(loaded); StatusChanged?.Invoke(error.Message); }
-                }
+                } while (syncPending && Settings.enabled && !lifetime.IsCancellationRequested);
             }
             finally { Loading = false; }
         }

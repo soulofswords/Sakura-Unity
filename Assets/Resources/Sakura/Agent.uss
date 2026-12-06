@@ -1,13 +1,13 @@
 .agent-workspace {
-    --agent-bg: #1c1423;
-    --agent-card: #251b2d;
-    --agent-input: #302439;
-    --agent-line: #4c354d;
-    --agent-ink: #fff0f8;
-    --agent-muted: #ccb6c8;
-    --agent-accent: #ff9ec8;
-    --agent-button: #442b43;
-    --agent-user: #4c3349;
+    --agent-bg: #171421;
+    --agent-card: #211b2d;
+    --agent-input: #2a2338;
+    --agent-line: #493852;
+    --agent-ink: #faf1fa;
+    --agent-muted: #c1b3cc;
+    --agent-accent: #efaed4;
+    --agent-button: #34293f;
+    --agent-user: #48344f;
     background-color: var(--agent-bg);
     border-color: var(--agent-line);
     border-radius: 0;
@@ -31,6 +31,7 @@
 .agent-workspace .agent-navigation {
     width: 208px;
     min-width: 160px;
+    flex-grow: 0;
     padding: 16px 10px;
     background-color: var(--agent-card);
     border-right-width: 1px;
@@ -51,9 +52,14 @@
 .agent-navigation Button { margin-bottom: 4px; white-space: normal; -unity-text-align: middle-left; }
 .agent-navigation .agent-page { flex-direction: row; align-items: center; padding-left: 37px; background-color: transparent; color: var(--agent-muted); border-color: transparent; min-height: 35px; }
 .agent-navigation .agent-page-selected { background-color: var(--agent-button); color: var(--agent-ink); border-color: var(--agent-line); }
+.agent-navigation .agent-page.agent-page-selected { border-left-width: 3px; border-left-color: var(--agent-accent); }
 .agent-navigation .agent-nav-icon { position: absolute; left: 10px; top: 8px; width: 17px; height: 17px; flex-shrink: 0; }
 .agent-navigation .agent-page .unity-button__text { flex-grow: 1; min-width: 0; white-space: normal; }
 .agent-sidebar-heading { margin: 16px 0 9px; font-size: 11px; color: var(--agent-muted); }
+.agent-navigation .agent-task-row { flex-direction: column; align-items: stretch; justify-content: center; min-height: 43px; }
+.agent-task-row > Label { margin: 0; padding: 0; min-width: 0; -unity-text-align: middle-left; white-space: nowrap; }
+.agent-task-row-title { color: var(--agent-ink); overflow: hidden; text-overflow: ellipsis; }
+.agent-task-row-status { color: var(--agent-muted); font-size: 10px; }
 .agent-workspace .agent-main { padding: 0 20px 16px; min-width: 0; flex-grow: 1; }
 .agent-header { min-height: 65px; flex-shrink: 0; align-items: center; border-bottom-width: 1px; border-bottom-color: var(--agent-line); }
 .agent-header .card-title { flex-grow: 1; font-size: 16px; margin: 0; color: var(--agent-ink); }
@@ -100,7 +106,7 @@
 .light .agent-workspace .agent-execution-mode .agent-mode-selected { color: white; }
 .agent-workspace .agent-primary { background-color: var(--agent-accent); color: #102537; border-color: var(--agent-accent); }
 .light .agent-workspace .agent-primary { color: white; }
-.agent-task-title { margin: 0 0 12px; padding: 16px 18px; font-size: 17px; background-color: var(--agent-card); border-radius: 12px; white-space: normal; }
+.agent-task-title { margin: 0 0 12px; padding: 12px 15px; font-size: 19px; -unity-font-style: bold; border-radius: 12px; color: var(--agent-ink); background-color: var(--agent-card); white-space: normal; }
 .agent-task-controls { justify-content: flex-end; margin: 6px 0 12px; }
 .agent-task-controls Button { background-color: transparent; font-size: 11px; min-height: 29px; }
 .agent-user-message, .agent-assistant-message { margin: 0 0 10px; padding: 10px 14px; border-width: 1px; border-color: var(--agent-line); border-radius: 14px; background-color: var(--agent-card); color: var(--agent-ink); font-size: 14px; white-space: normal; }

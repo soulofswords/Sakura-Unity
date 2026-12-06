@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
@@ -19,6 +20,7 @@ namespace Sakura.Unity
         public bool Loading { get; private set; }
         public bool HasAvatar => avatar != null;
         public string LoadedFormat { get; private set; }
+        public string ImportedVoiceGender { get; private set; }
         public string LastImportError { get; private set; }
         public string ImportDetails { get; private set; }
         public string ImportReport { get; private set; }
@@ -30,6 +32,8 @@ namespace Sakura.Unity
         private Camera avatarCamera;
         private RenderTexture target;
         private CancellationTokenSource lifetime;
+        private readonly SemaphoreSlim importGate = new SemaphoreSlim(1);
+        private int importRevision;
         private Image image;
         private float yaw, live2DRoll, zoom = 1, targetZoom = 1;
         private Vector3 framingOffset;
@@ -48,6 +52,9 @@ namespace Sakura.Unity
         internal static bool IsTouchTap(Vector2 movement, float seconds) => WithinTapDistance(movement) && seconds <= .45f;
         internal static bool IsHeadTouch(float y, float bottom, float top) =>
             top > bottom && y >= Mathf.Lerp(bottom, top, .72f);
+
+        internal static Vector3 AvatarViewSide => Vector3.forward;
+        internal static Quaternion AvatarKeyRotation => Quaternion.LookRotation(new Vector3(.38f, -.35f, -1f));
 
         public void Attach(VisualElement stage)
         {
@@ -168,7 +175,7 @@ namespace Sakura.Unity
             Resize(1024, 1024);
             var lightObject = new GameObject("Avatar key light");
             lightObject.transform.SetParent(transform);
-            lightObject.transform.rotation = Quaternion.Euler(25, -25, 0);
+            lightObject.transform.rotation = AvatarKeyRotation;
             var light = lightObject.AddComponent<Light>();
             light.type = LightType.Directional; light.intensity = 1; light.cullingMask = 1 << 30;
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
@@ -194,8 +201,45 @@ namespace Sakura.Unity
             if (avatarCamera != null) Resize(viewportWidth, viewportHeight);
         }
 
+        public const string SampleAvatar = "@sample/HumanoidSampleModel.pmx";
+        public const string AppleSampleAvatar = "@sample/HumanoidSampleModelApple.vrm";
+
+        private static string ResolveSampleAvatar(string relative)
+        {
+            string filename = Path.GetFileName(relative);
+            var asset = Resources.Load<TextAsset>("Sakura/SampleAvatar/" + Path.GetFileNameWithoutExtension(filename));
+            if (asset == null) throw new FileNotFoundException("The built-in sample avatar is missing.");
+            string folder = Path.Combine(Application.persistentDataPath, "sample-avatar");
+            Directory.CreateDirectory(folder);
+            string model = Path.Combine(folder, filename);
+            if (!File.Exists(model))
+            {
+                string temporary = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".tmp");
+                try
+                {
+                    File.WriteAllBytes(temporary, asset.bytes);
+                    try { File.Move(temporary, model); }
+                    catch (IOException) when (File.Exists(model)) { }
+                }
+                finally { File.Delete(temporary); }
+            }
+            return model;
+        }
+
         public static string ResolveCharacterPath(string source, string relative)
         {
+            if (relative == SampleAvatar || relative == AppleSampleAvatar) return ResolveSampleAvatar(relative);
+            const string linkedPrefix = "@linked-pmx/";
+            if (relative.StartsWith(linkedPrefix, StringComparison.Ordinal))
+            {
+                if (!relative.EndsWith(".pmx", StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException("Choose a PMX file from the linked library.");
+                string config = Path.Combine(source, "linked-pmx-library.txt");
+                string library = File.Exists(config) ? File.ReadAllText(config).Trim() : "";
+                if (library.Length < 3 || library[1] != ':' || (library[2] != '\\' && library[2] != '/') || !Directory.Exists(library))
+                    throw new DirectoryNotFoundException("The linked PMX library is unavailable. Reconnect its drive and refresh the library.");
+                return SakuraModelImport.ResolveFile(library, relative.Substring(linkedPrefix.Length));
+            }
             string path = SakuraModelImport.ResolveFile(Path.Combine(source, "models"), relative);
             if (!path.EndsWith(".vrm", StringComparison.OrdinalIgnoreCase) && !path.EndsWith(".pmx", StringComparison.OrdinalIgnoreCase) && !path.EndsWith(".model3.json", StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("Choose a PMX, VRM or Live2D model from the existing library.");
@@ -208,6 +252,9 @@ namespace Sakura.Unity
         public RenderTexture OutputTexture => target;
         public Camera RenderCamera => avatarCamera;
         public float ZoomPercent => targetZoom * 100;
+        public float MinimumZoomPercent => LoadedFormat == "Live2D" ? 10 : 40;
+        public float MaximumZoomPercent => LoadedFormat == "Live2D" ? 1000 : 500;
+        public event Action ZoomChanged;
 
         public int PickPart(Vector2 normalized, bool bone)
         {
@@ -261,7 +308,10 @@ namespace Sakura.Unity
         public void SetZoomPercent(float percent)
         {
             if (!float.IsFinite(percent)) return;
-            targetZoom = Mathf.Clamp(percent / 100, LoadedFormat == "Live2D" ? .1f : .4f, LoadedFormat == "Live2D" ? 10 : 5);
+            float next = Mathf.Clamp(percent, MinimumZoomPercent, MaximumZoomPercent) / 100;
+            if (next == targetZoom) return;
+            targetZoom = next;
+            ZoomChanged?.Invoke();
         }
 
         public void UnloadModel()
@@ -271,14 +321,18 @@ namespace Sakura.Unity
             avatar = null;
             LoadedModelPath = null;
             LoadedFormat = null;
+            ImportedVoiceGender = null;
             modelBounds = null;
         }
 
         public async Task LoadModel(string source, string relative, CancellationToken cancellation = default)
         {
-            if (Loading) { StatusChanged?.Invoke("A character is already loading. Please wait."); return; }
             using var importLifetime = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellation);
             var importToken = importLifetime.Token;
+            int revision = ++importRevision;
+            try { await importGate.WaitAsync(importToken); }
+            catch (OperationCanceledException) { return; }
+            if (revision != importRevision) { importGate.Release(); return; }
             Loading = true;
             LastImportError = null;
             ImportReport = null;
@@ -310,15 +364,22 @@ namespace Sakura.Unity
                 Optional("idle motion", () => { motion = loaded.AddComponent<SakuraIdleMotion>(); motion.Initialize(path); });
                 Optional("expressions", () => loaded.AddComponent<SakuraAvatarExpressions>().Initialize(path, motion));
                 if (format != "PMX") Optional("model tools", () => SakuraModelTools.GetOrCreate(loaded, path));
-                else Optional("physics", () => loaded.AddComponent<SakuraPmxPhysics>().Initialize(loaded.GetComponent<SakuraPmxModel>()));
+                else
+                {
+                    var pmx = loaded.GetComponent<SakuraPmxModel>();
+                    pmx.EnableAvatarFill();
+                    Optional("physics", () => loaded.AddComponent<SakuraPmxPhysics>().Initialize(pmx));
+                }
                 Optional("material expressions", () => SakuraMaterialExpressions.GetOrCreate(loaded, path));
                 if (format != "Live2D") Optional("rig monitor", () => loaded.AddComponent<SakuraRigMonitor>().Initialize(path));
                 var studio = GetComponent<SakuraStudio>();
                 if (motion != null) motion.Companion = studio == null || studio.CurrentMode == "Companion";
                 if (importToken.IsCancellationRequested) { Destroy(loaded); return; }
+                string voiceGender = DetectVoiceGender(loaded, format);
                 var previous = avatar;
                 avatar = loaded;
                 LoadedFormat = format;
+                ImportedVoiceGender = voiceGender;
                 LoadedModelPath = relative;
                 // The default URP renderer (PC_Renderer) now carries the Cubism render pass feature,
                 // so every model - Live2D included - renders through the pipeline's default renderer.
@@ -353,7 +414,28 @@ namespace Sakura.Unity
             }
             catch (OperationCanceledException) { }
             catch (Exception error) { Debug.LogError("[Sakura] Could not load " + relative + ": " + error); LastImportError = error.Message; StatusChanged?.Invoke("Could not load model. " + error.Message); }
-            finally { Loading = false; }
+            finally { Loading = false; importGate.Release(); }
+        }
+
+        private static readonly Regex BreastBone = new Regex(
+            @"(?:breasts?|bust|oppai|boobs?|乳房|おっぱい|[左右][乳胸]|[乳胸][左右]|[乳胸][_. -]*[lr])(?:[_. -]*(?:left|right|[lr]))?[_. -]*\d*(?:[_. -]*(?:end|tip))?$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        public static bool IsBreastBone(string name) =>
+            !string.IsNullOrWhiteSpace(name) && BreastBone.IsMatch(name.Trim());
+
+        private static string DetectVoiceGender(GameObject model, string format)
+        {
+            if (format == "Live2D") return "female";
+            bool hasBreast;
+            if (format == "PMX")
+                hasBreast = model.GetComponent<SakuraPmxModel>().Definition.bones.Any(bone => IsBreastBone(bone.name));
+            else if (format == "VRM")
+                hasBreast = model.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+                    .SelectMany(renderer => renderer.bones).Any(bone => bone != null && IsBreastBone(bone.name))
+                    || model.GetComponentsInChildren<VRM10SpringBoneJoint>(true).Any(joint => IsBreastBone(joint.name));
+            else return null;
+            return hasBreast ? "female" : "male";
         }
 
         private string DescribeImport()
@@ -382,12 +464,12 @@ namespace Sakura.Unity
             var bounds = renderers[0].bounds;
             foreach (var renderer in renderers) bounds.Encapsulate(renderer.bounds);
             if (modelBounds.HasValue) bounds = modelBounds.Value;
-            var live2DBounds = Live2DModelBounds();
+            var live2DBounds = LoadedFormat == "Live2D" ? Live2DModelBounds(avatar) : null;
             if (live2DBounds.HasValue) bounds = live2DBounds.Value;
             framingBounds = bounds;
             float halfHeight = Mathf.Max(bounds.extents.y, bounds.extents.x / Mathf.Max(.1f, avatarCamera.aspect));
             float distance = halfHeight / Mathf.Tan(avatarCamera.fieldOfView * Mathf.Deg2Rad * .5f) * 1.12f / zoom;
-            avatarCamera.transform.position = bounds.center + framingOffset + Vector3.forward * distance;
+            avatarCamera.transform.position = bounds.center + framingOffset + AvatarViewSide * distance;
             avatarCamera.transform.LookAt(bounds.center + framingOffset);
         }
 
@@ -395,10 +477,10 @@ namespace Sakura.Unity
         /// Bounds of a Live2D model taken from its drawable meshes.
         /// Renderer.bounds is empty in a build because the Cubism SDK removes the MeshFilters there.
         /// </summary>
-        private Bounds? Live2DModelBounds()
+        internal static Bounds? Live2DModelBounds(GameObject model)
         {
-            if (LoadedFormat != "Live2D" || avatar == null) return null;
-            var controller = avatar.GetComponentInChildren<Live2D.Cubism.Rendering.CubismRenderController>(true);
+            if (model == null) return null;
+            var controller = model.GetComponentInChildren<Live2D.Cubism.Rendering.CubismRenderController>(true);
             if (controller == null || controller.Renderers == null) return null;
             Bounds result = default;
             var found = false;
@@ -445,6 +527,7 @@ namespace Sakura.Unity
                 + up * (Mathf.Clamp(vertical, -settings.yMax * height / 100, -settings.yMin * height / 100) - vertical);
             if (previousTarget != targetZoom || previousZoom != zoom || previousRoll != live2DRoll || previousOffset != framingOffset)
             { ApplyRotation(); FrameAvatar(); }
+            if (previousTarget != targetZoom) ZoomChanged?.Invoke();
         }
         public Newtonsoft.Json.Linq.JObject PluginMove(Newtonsoft.Json.Linq.JObject command)
         {
@@ -486,7 +569,7 @@ namespace Sakura.Unity
                 ["rotation"] = LoadedFormat == "Live2D" ? live2DRoll : yaw, ["size"] = targetZoom };
         }
         public void Zoom(float factor) => SetZoomPercent(targetZoom * factor * 100);
-        public void ResetFraming() { zoom = targetZoom = 1; framingOffset = Vector3.zero; if (avatar != null) FrameAvatar(); }
+        public void ResetFraming() { SetZoomPercent(100); zoom = targetZoom; framingOffset = Vector3.zero; if (avatar != null) FrameAvatar(); }
         private void Update()
         {
             if (avatar == null || Mathf.Abs(zoom - targetZoom) < .0001f) return;

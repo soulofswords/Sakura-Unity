@@ -70,6 +70,19 @@ namespace Sakura.Unity
         {
             string folder = SessionFolder(token); if (Directory.Exists(folder)) Directory.Delete(folder, true);
         }
+
+        public static void PruneModelVersions(string token, string activeFolder)
+        {
+            string root = SessionFolder(token);
+            if (!Directory.Exists(root)) return;
+            foreach (string folder in Directory.EnumerateDirectories(root))
+            {
+                if (string.Equals(folder, activeFolder, StringComparison.OrdinalIgnoreCase) ||
+                    !Guid.TryParseExact(Path.GetFileName(folder), "N", out _) ||
+                    (File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0) continue;
+                Directory.Delete(folder, true);
+            }
+        }
     }
 
     public sealed partial class SakuraBackend

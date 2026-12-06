@@ -12,6 +12,54 @@ namespace Sakura.Unity
         public const float StartupDesignHeight = 695f;
         public const float StartupBodyWidth = 618f;
         public const float StartupBodyHeight = 692f;
+        public const string WindowsStartupArgument = "--windows-startup";
+
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+        private const string WindowsRunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        private const string WindowsStartupName = "Sakura Companion";
+        private const int WindowsRunCommandLimit = 260;
+        private static readonly IntPtr CurrentUser = new IntPtr(unchecked((int)0x80000001));
+        private static string QuotedExecutablePath =>
+            "\"" + System.IO.Path.GetFullPath(Environment.GetCommandLineArgs()[0]) + "\"";
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, EntryPoint = "RegGetValueW")]
+        private static extern int ReadRegistryString(IntPtr key, string path, string name, uint flags,
+            IntPtr type, [Out] byte[] value, ref uint bytes);
+
+        [DllImport("shlwapi.dll", CharSet = CharSet.Unicode, EntryPoint = "SHSetValueW")]
+        private static extern int WriteRegistryString(IntPtr key, string path, string name, uint type, string value, uint bytes);
+
+        [DllImport("shlwapi.dll", CharSet = CharSet.Unicode, EntryPoint = "SHDeleteValueW")]
+        private static extern int DeleteRegistryValue(IntPtr key, string path, string name);
+
+        public static bool IsWindowsStartupRegistered()
+        {
+            const uint readStringOnly = 2;
+            var buffer = new byte[(WindowsRunCommandLimit + 1) * sizeof(char)];
+            uint bytes = (uint)buffer.Length;
+            int result = ReadRegistryString(CurrentUser, WindowsRunKey, WindowsStartupName, readStringOnly, IntPtr.Zero, buffer, ref bytes);
+            if (result == 2 || result == 234) return false;
+            if (result != 0) throw new InvalidOperationException($"Could not read Windows startup settings ({result}).");
+            string registered = System.Text.Encoding.Unicode.GetString(buffer, 0, (int)bytes).TrimEnd('\0');
+            string executable = QuotedExecutablePath;
+            return string.Equals(registered, executable, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(registered, executable + " " + WindowsStartupArgument, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static void SetWindowsStartup(bool enabled)
+        {
+            if (!enabled && !IsWindowsStartupRegistered()) return;
+            string command = QuotedExecutablePath + " " + WindowsStartupArgument;
+            if (enabled && command.Length > WindowsRunCommandLimit)
+                throw new InvalidOperationException("The Sakura executable path is too long for Windows startup.");
+            const uint stringValue = 1;
+            int result = enabled
+                ? WriteRegistryString(CurrentUser, WindowsRunKey, WindowsStartupName, stringValue, command, (uint)(command.Length + 1) * sizeof(char))
+                : DeleteRegistryValue(CurrentUser, WindowsRunKey, WindowsStartupName);
+            if (result != 0 && (enabled || result != 2))
+                throw new InvalidOperationException($"Could not update Windows startup settings ({result}).");
+        }
+#endif
         public event Action<bool> VisibilityShortcut;
         public Vector2Int DisplayWorkArea
         {
@@ -51,7 +99,7 @@ namespace Sakura.Unity
         {
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
             uint bytes = 4;
-            return ReadRegistryValue(new IntPtr(unchecked((int)0x80000001)), @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 0x10, IntPtr.Zero, out uint value, ref bytes) == 0 && value != 0;
+            return ReadRegistryValue(CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 0x10, IntPtr.Zero, out uint value, ref bytes) == 0 && value != 0;
 #else
             return false;
 #endif
@@ -62,12 +110,18 @@ namespace Sakura.Unity
         [StructLayout(LayoutKind.Sequential)] struct Rectangle { public int left, top, right, bottom; }
         [StructLayout(LayoutKind.Sequential)] struct Placement
         { public int length, flags, show; public Point minimum, maximum; public Rectangle normal; }
-        Placement companionPlacement;
-        bool restoreCompanion;
         Placement startupPlacement;
         bool restoreStartup;
         IntPtr styledHandle;
+        IntPtr roundedStartupWindow;
+        int roundedStartupWidth, roundedStartupHeight;
         IntPtr shortcutWindow;
+        bool closing, quitting;
+        bool saveClosingPlacement;
+        Placement closingPlacement;
+        const string WorkspacePlacement = "sakura.workspace-placement";
+        const uint WindowClose = 0x0010, WindowDestroyed = 0x0082;
+        static readonly UIntPtr ShortcutSubclassId = new UIntPtr(1);
         delegate IntPtr WindowSubclass(IntPtr window, uint message, IntPtr wParam, IntPtr lParam, UIntPtr id, UIntPtr data);
         WindowSubclass shortcutCallback;
         [DllImport("comctl32.dll")] static extern bool SetWindowSubclass(IntPtr window, WindowSubclass callback, UIntPtr id, UIntPtr data);
@@ -83,6 +137,9 @@ namespace Sakura.Unity
         [DllImport("user32.dll",EntryPoint="GetWindowLongPtrW")] private static extern IntPtr GetStyle(IntPtr window,int index);
         [DllImport("user32.dll",EntryPoint="SetWindowLongPtrW")] private static extern IntPtr SetStyle(IntPtr window,int index,IntPtr value);
         [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window,IntPtr after,int x,int y,int width,int height,uint flags);
+        [DllImport("gdi32.dll")] private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int ellipseWidth, int ellipseHeight);
+        [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr value);
+        [DllImport("user32.dll")] private static extern int SetWindowRgn(IntPtr window, IntPtr region, bool redraw);
         [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr window,int command);
         [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr window);
         [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
@@ -121,6 +178,7 @@ namespace Sakura.Unity
             if(handle != IntPtr.Zero)
             {
                 ApplyBorderless();
+                RestoreWorkspacePlacement();
                 RefreshTransparency();
                 if (startupChooser) SetStartupChooser(true);
             }
@@ -134,27 +192,67 @@ namespace Sakura.Unity
         // native frame removed so the in-app header is the only title bar.
         void MaintainWindowFrame()
         {
+            if (quitting) return;
             if (handle == IntPtr.Zero || !IsPlayerWindow(handle)) handle = FindPlayerWindow();
             if (handle == IntPtr.Zero) return;
             long style = GetStyle(handle, -16).ToInt64();
             if (handle != styledHandle || (style & 0x00C00000L) != 0) ApplyBorderless();
+            AttachVisibilityShortcuts();
+            UpdateStartupCorners();
         }
+
+        void UpdateStartupCorners()
+        {
+            if (!startupChooser)
+            {
+                if (roundedStartupWindow == handle && SetWindowRgn(handle, IntPtr.Zero, true) == 0) return;
+                roundedStartupWindow = IntPtr.Zero;
+                return;
+            }
+            if (!GetWindowRect(handle, out var bounds)) return;
+            int width = bounds.right - bounds.left;
+            int height = bounds.bottom - bounds.top;
+            if (width <= 0 || height <= 0 || (roundedStartupWindow == handle &&
+                roundedStartupWidth == width && roundedStartupHeight == height)) return;
+
+            int diameter = Mathf.RoundToInt(48 * Mathf.Clamp(width / StartupDesignWidth, .65f, 1.25f));
+            IntPtr region = CreateRoundRectRgn(0, 0, width + 1, height + 1, diameter, diameter);
+            if (region == IntPtr.Zero) return;
+            // Windows owns the region after SetWindowRgn succeeds.
+            if (SetWindowRgn(handle, region, true) == 0) { DeleteObject(region); return; }
+            roundedStartupWindow = handle;
+            roundedStartupWidth = width;
+            roundedStartupHeight = height;
+        }
+
         void ApplyBorderless()
         {
             if (handle == IntPtr.Zero) return;
             SetStyle(handle, -16, new IntPtr(GetStyle(handle, -16).ToInt64() & ~0x00C00000L));
             SetWindowPos(handle, IntPtr.Zero, 0, 0, 0, 0, 0x0020 | 0x0001 | 0x0002 | 0x0004 | 0x0010);
             styledHandle = handle;
-            if (shortcutWindow != handle)
-            {
-                RemoveVisibilityShortcuts();
-                shortcutCallback ??= VisibilityKeyMessage;
-                if (SetWindowSubclass(handle, shortcutCallback, new UIntPtr(1), UIntPtr.Zero)) shortcutWindow = handle;
-            }
+            AttachVisibilityShortcuts();
+        }
+
+        void AttachVisibilityShortcuts()
+        {
+            if (closing || quitting || shortcutWindow == handle) return;
+            RemoveVisibilityShortcuts();
+            if (shortcutWindow != IntPtr.Zero) return;
+            shortcutCallback ??= VisibilityKeyMessage;
+            if (SetWindowSubclass(handle, shortcutCallback, ShortcutSubclassId, UIntPtr.Zero)) shortcutWindow = handle;
         }
 
         IntPtr VisibilityKeyMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam, UIntPtr id, UIntPtr data)
         {
+            // Windows can destroy the HWND after Unity has torn down managed callbacks.
+            if (message == WindowClose || message == WindowDestroyed)
+            {
+                if (message == WindowClose) closing = true;
+                bool removed = RemoveWindowSubclass(window, shortcutCallback, id);
+                if (shortcutWindow == window && (removed || message == WindowDestroyed)) shortcutWindow = IntPtr.Zero;
+                return DefSubclassProc(window, message, wParam, lParam);
+            }
             long key = wParam.ToInt64();
             if (!startupChooser && ForwardedTransparencyMessage != 0 && message == ForwardedTransparencyMessage)
                 visibilityRequest = 2;
@@ -167,10 +265,79 @@ namespace Sakura.Unity
         int visibilityRequest;
         void RemoveVisibilityShortcuts()
         {
-            if (shortcutWindow != IntPtr.Zero) RemoveWindowSubclass(shortcutWindow, shortcutCallback, new UIntPtr(1));
-            shortcutWindow = IntPtr.Zero;
+            if (shortcutWindow != IntPtr.Zero &&
+                (!IsWindow(shortcutWindow) || RemoveWindowSubclass(shortcutWindow, shortcutCallback, ShortcutSubclassId)))
+                shortcutWindow = IntPtr.Zero;
+        }
+
+        void RestoreWorkspacePlacement()
+        {
+            if (SakuraInstances.IsSecondary) return;
+            if (!TryWorkArea(out var work)) return;
+            int workWidth = work.right - work.left;
+            int workHeight = work.bottom - work.top;
+            int width = Math.Min(1260, workWidth * 85 / 100);
+            int height = Math.Min(900, workHeight * 85 / 100);
+            var saved = PlayerPrefs.GetString(WorkspacePlacement, "").Split(',');
+            if (saved.Length == 5 && int.TryParse(saved[0], out int left) && int.TryParse(saved[1], out int top)
+                && int.TryParse(saved[2], out int right) && int.TryParse(saved[3], out int bottom)
+                && right > left && bottom > top && right - left >= Math.Min(720, width)
+                && right - left < workWidth && bottom - top < workHeight)
+            {
+                var placement = new Placement
+                {
+                    length = Marshal.SizeOf<Placement>(),
+                    show = 1,
+                    normal = new Rectangle { left = left, top = top, right = right, bottom = bottom }
+                };
+                if (SetWindowPlacement(handle, ref placement) && GetWindowRect(handle, out var bounds) &&
+                    TryWorkArea(out work) && bounds.left >= work.left && bounds.top >= work.top &&
+                    bounds.right <= work.right && bounds.bottom <= work.bottom) return;
+                if (!TryWorkArea(out work)) return;
+                workWidth = work.right - work.left;
+                workHeight = work.bottom - work.top;
+                width = Math.Min(1260, workWidth * 85 / 100);
+                height = Math.Min(900, workHeight * 85 / 100);
+            }
+            if (IsZoomed(handle)) ShowWindow(handle, 9);
+            SetWindowPos(handle, IntPtr.Zero, work.left + (workWidth - width) / 2,
+                work.top + (workHeight - height) / 2, width, height, 0x0004 | 0x0010);
+        }
+
+        void HideForShutdown(IntPtr window)
+        {
+            if (quitting || window == IntPtr.Zero) return;
+            quitting = true;
+            RemoveVisibilityShortcuts();
+
+            // Capture the workspace before SW_HIDE can change its show state.
+            closingPlacement = new Placement { length = Marshal.SizeOf<Placement>() };
+            saveClosingPlacement = !SakuraInstances.IsSecondary &&
+                (restoreStartup || GetWindowPlacement(window, ref closingPlacement));
+            if (restoreStartup) closingPlacement = startupPlacement;
+            ShowWindow(window, 0);
+        }
+
+        void OnApplicationQuit()
+        {
+            HideForShutdown(IsPlayerWindow(handle) ? handle : FindPlayerWindow());
+            var area = closingPlacement.normal;
+            if (saveClosingPlacement && area.right > area.left && area.bottom > area.top)
+            {
+                PlayerPrefs.SetString(WorkspacePlacement, $"{area.left},{area.top},{area.right},{area.bottom},{closingPlacement.show}");
+                PlayerPrefs.Save();
+            }
+            RemoveVisibilityShortcuts();
         }
 #endif
+        internal void RequestQuit()
+        {
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            HideForShutdown(IsPlayerWindow(handle) ? handle : FindPlayerWindow());
+#endif
+            Application.Quit();
+        }
+
         public void Minimize(bool compactCompanion = false)
         {
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
@@ -206,10 +373,24 @@ namespace Sakura.Unity
             }
             else if (!visible && restoreStartup)
             {
+                UpdateStartupCorners();
                 SetWindowPlacement(handle, ref startupPlacement); restoreStartup = false;
             }
+            if (visible) UpdateStartupCorners();
 #endif
         }
+        public bool IsMaximized
+        {
+            get
+            {
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+                return handle != IntPtr.Zero && IsZoomed(handle);
+#else
+                return !Application.isEditor && Screen.fullScreen;
+#endif
+            }
+        }
+
         public void Maximize()
         {
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
@@ -229,22 +410,6 @@ namespace Sakura.Unity
         {
             transparencyAgentMode = agent;
             RefreshTransparency();
-#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
-            if (handle == IntPtr.Zero) return;
-            if (agent && !restoreCompanion && !IsZoomed(handle))
-            {
-                var placement = new Placement { length = Marshal.SizeOf<Placement>() };
-                if (GetWindowPlacement(handle, ref placement) && placement.normal.right - placement.normal.left < 900)
-                {
-                    companionPlacement = placement; restoreCompanion = true;
-                    ShowWindow(handle, 3);
-                }
-            }
-            else if (!agent && restoreCompanion)
-            {
-                SetWindowPlacement(handle, ref companionPlacement); restoreCompanion = false;
-            }
-#endif
         }
     }
 }

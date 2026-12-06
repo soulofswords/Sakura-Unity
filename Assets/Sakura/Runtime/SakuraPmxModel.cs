@@ -115,6 +115,27 @@ namespace Sakura.Unity
             if (File.Exists(StorageFile)) File.Replace(temporary, StorageFile, null); else File.Move(temporary, StorageFile);
         }
 
+        public void SetColors(IReadOnlyList<int> indices, Color? color, float strength)
+        {
+            var previous = indices.Select(GetPart).Select(part => (part, part.colored, part.color, part.strength)).ToArray();
+            try
+            {
+                foreach (var (part, _, _, _) in previous)
+                {
+                    part.colored = color.HasValue;
+                    if (color.HasValue) { part.color = color.Value; part.strength = strength; }
+                }
+                Apply(); Save();
+            }
+            catch
+            {
+                foreach (var (part, colored, oldColor, oldStrength) in previous)
+                { part.colored = colored; part.color = oldColor; part.strength = oldStrength; }
+                Apply();
+                throw;
+            }
+        }
+
         public void UndoAppearanceMatch()
         {
             if (AppearanceMatching || Settings.previousMatch?.Length != 8) return;
@@ -281,6 +302,12 @@ namespace Sakura.Unity
                 var bone = Instance.BoneTransforms[index];
                 bone.localPosition = Instance.BindLocalPositions[index]; bone.localRotation = Instance.BindLocalRotations[index]; bone.localScale = restScale[index];
             }
+        }
+
+        public void EnableAvatarFill()
+        {
+            foreach (var material in originals) material.SetFloat("_SakuraAvatarFill", .9f);
+            Apply();
         }
 
         public void Apply()

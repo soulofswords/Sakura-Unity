@@ -168,12 +168,16 @@ namespace Sakura.Unity
             try
             {
                 report.measurements = nodes.Select(node => node.data).ToList();
-                report.frozen = report.frozen.Concat(nodes.Where(node => !node.ignored && Measurement.ShouldRepair(
+                var candidates = nodes.Where(node => !node.ignored && !node.frozen() && Measurement.ShouldRepair(
                     node.data.total, node.data.bad, node.data.jitter, node.data.outsideLimit, node.data.persistentBend, repair))
-                    .Select(node => node.data.id)).Distinct().ToList();
+                    .ToArray();
+                if (repair) report.frozen = report.frozen.Concat(candidates.Select(node => node.data.id)).Distinct().ToList();
                 report.checkedAt = DateTime.UtcNow.ToString("O"); Save();
-                if (repair) foreach (var node in nodes.Where(node => report.frozen.Contains(node.data.id))) node.freeze();
-                Status = report.frozen.Count == 0 ? "Physics check saved: no sustained instability detected." : report.frozen.Count + (repair ? " measured repairs applied and saved." : " measured repairs saved for the next model load.");
+                if (repair) foreach (var node in candidates) node.freeze();
+                if (nodes.All(node => node.data.total == 0)) Status = "No moving physics bones were sampled. Enable model physics or release fixed bones before checking again.";
+                else if (candidates.Length == 0) Status = "Physics check complete. No new unstable bones detected.";
+                else Status = repair ? $"Fixed and saved {candidates.Length} unstable physics bone(s)."
+                    : $"Found {candidates.Length} unstable physics bone(s). Select Check & repair to apply fixes.";
                 Capture(false);
             }
             catch (Exception error) { Status = "Physics check could not be saved/applied: " + error.Message; }

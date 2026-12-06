@@ -6,15 +6,14 @@ using UnityEngine;
 
 namespace Sakura.Unity
 {
-    /// <summary>Plays the web app's imported Hand Raising clip on PMX and VRM rigs.</summary>
+    /// <summary>Plays the imported Waving clip on PMX and VRM rigs.</summary>
     public sealed class SakuraHandRaising : MonoBehaviour
     {
         private sealed class BoneState
         {
             public string Key;
-            public Transform Bone, End;
-            public Quaternion RestLocal, RestWorld, ParentRest, BindWorld;
-            public Vector3 RestDirection, BindDirection;
+            public Transform Bone;
+            public Quaternion RestLocal, BindWorld;
         }
 
         private readonly Dictionary<Transform, Quaternion> rest = new Dictionary<Transform, Quaternion>();
@@ -24,16 +23,15 @@ namespace Sakura.Unity
         private Quaternion body = Quaternion.identity, inverse = Quaternion.identity;
         private float time;
         private bool playing;
-        private GameObject root;
 
         public static bool Play(GameObject root, SakuraAvatarActions actions)
         {
-            if (root == null) return false;
+            if (root == null || actions == null || actions.Active || actions.TrackingOwnsMotion) return false;
             var asset = Resources.Load<TextAsset>("Sakura/Animations/hand-raising");
             if (asset == null) return false;
             var player = root.GetComponent<SakuraHandRaising>() ?? root.AddComponent<SakuraHandRaising>();
             try { return player.Begin(asset.text, actions); }
-            catch (Exception error) { Debug.LogWarning("Imported greeting could not start: " + error.Message); return false; }
+            catch (Exception error) { player.Stop(); Debug.LogWarning("Imported greeting could not start: " + error.Message); return false; }
         }
 
         private bool Begin(string json, SakuraAvatarActions owner)
@@ -41,7 +39,7 @@ namespace Sakura.Unity
             Stop();
             clip = JObject.Parse(json);
             if ((int?)clip["version"] != 1 || (clip["frames"] as JArray)?.Count < 2) return false;
-            root = gameObject;
+            var root = gameObject;
             actions = owner;
             time = 0; playing = false;
             var animator = root.GetComponentInChildren<Animator>();
@@ -134,19 +132,12 @@ namespace Sakura.Unity
             Vector3 forward = Vector3.Cross(up, left).normalized;
             body = Quaternion.LookRotation(forward, up);
             inverse = Quaternion.Inverse(body);
-            // The source clip raises its right arm. In Unity's PMX/VRM front
-            // view that is the viewer's right, so mirror the limb chain to her
-            // left (the viewer's left) and leave the torso/head facing forward.
-            string Mirrored(string key) =>
-                key.StartsWith("left", StringComparison.Ordinal) ? "right" + key.Substring(4) :
-                key.StartsWith("right", StringComparison.Ordinal) ? "left" + key.Substring(5) : key;
             bones.Clear(); rest.Clear();
             foreach (string key in rotationKeys)
             {
-                string boneKey = Mirrored(key);
-                if (!map.TryGetValue(boneKey, out var bone)) continue;
+                if (!map.TryGetValue(key, out var bone)) continue;
                 Transform end = null;
-                if (endpoints.TryGetValue(key, out string endKey) && map.TryGetValue(Mirrored(endKey), out var endBone)) end = endBone;
+                if (endpoints.TryGetValue(key, out string endKey) && map.TryGetValue(endKey, out var endBone)) end = endBone;
                 Vector3 direction = end != null ? (end.position - bone.position).normalized : bone.forward;
                 if (direction.sqrMagnitude < .0001f) direction = bone.forward;
                 Vector3 bind = direction;
@@ -157,7 +148,7 @@ namespace Sakura.Unity
                 if (direction.sqrMagnitude > .0001f && bindTarget.sqrMagnitude > .0001f)
                     bindWorld = Quaternion.FromToRotation(direction, bindTarget) * bone.rotation;
                 rest[bone] = bone.localRotation;
-                bones.Add(new BoneState { Key = key, Bone = bone, End = end, RestLocal = bone.localRotation, RestWorld = bone.rotation, ParentRest = bone.parent == null ? Quaternion.identity : bone.parent.rotation, BindWorld = bindWorld, RestDirection = direction, BindDirection = bind });
+                bones.Add(new BoneState { Key = key, Bone = bone, RestLocal = bone.localRotation, BindWorld = bindWorld });
             }
             if (bones.Count == 0) return false;
             int Depth(Transform bone) { int depth = 0; while (bone.parent != null) { depth++; bone = bone.parent; } return depth; }
@@ -166,10 +157,10 @@ namespace Sakura.Unity
             return true;
         }
 
-        private void Update()
+        private void LateUpdate()
         {
             if (!playing || clip == null) return;
-            if (root == null || actions == null) { Stop(); return; }
+            if (actions == null) { Stop(); return; }
             if (actions.TrackingOwnsMotion || actions.Active) { Stop(); return; }
             float duration = (float?)clip["duration"] ?? 4f;
             time += Time.deltaTime;
@@ -193,66 +184,18 @@ namespace Sakura.Unity
                 Quaternion targetLocal = Quaternion.Inverse(parentWorld) * targetWorld;
                 state.Bone.localRotation = Quaternion.Slerp(state.RestLocal, targetLocal, blend);
             }
-            ConstrainGreetingArm(blend);
         }
 
-        // The FBX clip lifts the arm straight over the head. On long-sleeved
-        // PMX/VRM models that drives the sleeve through the shoulder and puts
-        // the wave on the wrong side of the face. Keep the clip's timing and
-        // fingers, but place the raised hand beside the head with a bent elbow.
-        private void ConstrainGreetingArm(float blend)
+        internal static void Cancel(GameObject root)
         {
-            var upperState = bones.FirstOrDefault(item => item.Key == "leftArm");
-            var lowerState = bones.FirstOrDefault(item => item.Key == "leftElbow");
-            var handState = bones.FirstOrDefault(item => item.Key == "leftWrist");
-            var headState = bones.FirstOrDefault(item => item.Key == "head");
-            var torsoState = bones.FirstOrDefault(item => item.Key == "torso");
-            if (upperState?.Bone == null || lowerState?.Bone == null || handState?.Bone == null || headState?.Bone == null || torsoState?.Bone == null) return;
-            // The mirrored clip also carries a small opposite-arm sway. Keep
-            // that arm down so both hands do not rise during a greeting.
-            foreach (var state in bones)
-                if (state.Key.StartsWith("right", StringComparison.Ordinal) && state.Bone != null)
-                    state.Bone.localRotation = Quaternion.Slerp(state.Bone.localRotation, state.RestLocal, blend);
-            Transform upper = upperState.Bone, lower = lowerState.Bone, hand = handState.Bone;
-            float upperLength = Vector3.Distance(upper.position, lower.position);
-            float lowerLength = Vector3.Distance(lower.position, hand.position);
-            if (upperLength < .001f || lowerLength < .001f) return;
-            float side = Mathf.Sign(upper.position.x - torsoState.Bone.position.x);
-            if (Mathf.Abs(side) < .01f) side = 1;
-            Vector3 outward = root.transform.right * side;
-            Vector3 target = upper.position
-                + outward * (upperLength * .82f)
-                + Vector3.up * Mathf.Max(.05f, headState.Bone.position.y - upper.position.y + upperLength * .12f)
-                + root.transform.forward * (upperLength * .12f);
-            Vector3 shoulder = upper.position;
-            Vector3 toTarget = target - shoulder;
-            float distance = Mathf.Clamp(toTarget.magnitude, Mathf.Abs(upperLength - lowerLength) + .001f, upperLength + lowerLength - .001f);
-            Vector3 axis = toTarget.normalized;
-            Vector3 pole = shoulder + outward * (upperLength * .9f) + Vector3.up * (upperLength * .05f);
-            Vector3 bend = Vector3.ProjectOnPlane(pole - shoulder, axis);
-            if (bend.sqrMagnitude < .00001f) bend = Vector3.ProjectOnPlane(root.transform.forward, axis);
-            if (bend.sqrMagnitude < .00001f) return;
-            float along = (upperLength * upperLength - lowerLength * lowerLength + distance * distance) / (2 * distance);
-            float height = Mathf.Sqrt(Mathf.Max(0, upperLength * upperLength - along * along));
-            Vector3 elbowTarget = shoulder + axis * along + bend.normalized * height;
-            Quaternion upperRotation = Quaternion.FromToRotation(lower.position - shoulder, elbowTarget - shoulder) * upper.rotation;
-            Quaternion lowerRotation = Quaternion.FromToRotation(hand.position - lower.position, (target - elbowTarget).normalized) * lower.rotation;
-            upper.rotation = Quaternion.Slerp(upper.rotation, upperRotation, blend);
-            lower.rotation = Quaternion.Slerp(lower.rotation, lowerRotation, blend);
-            // Keep the palm and fingers open for a readable wave; the imported
-            // opposite-hand pose leaves a closed fist at the wrist.
-            Quaternion wave = handState.RestLocal * Quaternion.Euler(0, 0, Mathf.Sin(Time.time * 8f) * 22f);
-            hand.localRotation = Quaternion.Slerp(hand.localRotation, wave, blend);
-            foreach (var state in bones)
-                if (state.Key.StartsWith("leftFinger", StringComparison.Ordinal) && state.Bone != null)
-                    state.Bone.localRotation = Quaternion.Slerp(state.Bone.localRotation, state.RestLocal, blend);
+            if (root != null) root.GetComponent<SakuraHandRaising>()?.Stop();
         }
 
         private void Stop()
         {
             playing = false;
             foreach (var pair in rest) if (pair.Key != null) pair.Key.localRotation = pair.Value;
-            rest.Clear(); bones.Clear(); clip = null; actions = null; root = null;
+            rest.Clear(); bones.Clear(); clip = null; actions = null;
         }
 
         private void OnDisable() { Stop(); }

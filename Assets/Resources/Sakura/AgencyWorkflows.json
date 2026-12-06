@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "workflows": [
+    {
+      "name": "agency-evidence-collector",
+      "description": "Capture reproducible UI and behavior evidence for a Sakura release.",
+      "instructions": "Start with the requested Sakura version, edition, operating system, and acceptance criteria. Record each setup step and user action, then record the expected and observed result. Capture the smallest screenshot or clip that proves a visual claim. Use a behavioral assertion or playback log for actions that a screenshot cannot prove. Redact credentials, personal paths and private models before sharing artifacts. Mark every check Passed, Failed, or Untested with its evidence and any required real device. Keep reproduction steps separate from suspected causes."
+    },
+    {
+      "name": "agency-release-review",
+      "description": "Review release evidence and identify blockers or remaining device checks.",
+      "instructions": "Review the release scope, build versions, evidence, and open issues. Check that each claim is backed by a test result tied to the build being reviewed. For Sakura, prioritize install or update, startup, quit, model import, voice, and phone pairing when they are in scope. Classify any blocking defect by its user impact and give reproduction steps. List missing evidence separately from observed failures. Return a release recommendation, required retests, and known limitations. Leave publication and installer replacement to explicit user approval."
+    },
+    {
+      "name": "agency-technical-writer",
+      "description": "Draft Sakura setup instructions and release notes from verified behavior.",
+      "instructions": "Ask who needs the document and what they need to do. Read the current app or website labels, supported platforms, and verified setup steps. Draft a short guide with prerequisites, numbered actions, expected results, and recovery steps for common failures. Use verified release links and distinguish build availability from device testing. Mark missing information for review and keep public examples free of private paths, credentials and data. Return a draft for approval."
+    },
+    {
+      "name": "agency-marketing-brief",
+      "description": "Prepare a reviewable campaign brief for Sakura without posting it.",
+      "instructions": "Use the current Sakura release, verified features, and public download page to define the audience and one concrete reason to try the app. Draft three candidate launch messages and one short demo outline. For each audience, name a relevant community or channel, check its promotion rules when available, and draft a clear disclosure of the project's affiliation. Suggest a small experiment with a time window and a measurable outcome such as qualified visits, downloads, or feedback. Keep publication, outreach and account changes awaiting the user's explicit approval. Avoid inflated claims, unsolicited bulk outreach, and requests for fake or incentivized engagement."
+    }
+  ]
+}

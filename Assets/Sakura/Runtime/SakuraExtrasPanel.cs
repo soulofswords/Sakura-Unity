@@ -20,6 +20,8 @@ namespace Sakura.Unity
             Button Add(VisualElement card, string text, Action action) { var button = new Button(action) { text = text }; card.Add(button); return button; }
             Label Status(VisualElement card) { var label = new Label(); label.style.whiteSpace = WhiteSpace.Normal; card.Add(label); return label; }
 
+            BuildDeck(Card("OBS producer and phone hotkey deck"), backend, alive);
+
             var budgetCard = Card("Token budget & profile");
             var budgetStatus = Status(budgetCard);
             var budgetLimit = new IntegerField("Daily token limit") { value = 100000 }; budgetCard.Add(budgetLimit);
@@ -426,72 +428,6 @@ namespace Sakura.Unity
                 sdkToken.value = ""; sdkStatus.text = error ?? "SDK access revoked.";
             }));
 
-            var deckCard = Card("Phone hotkey deck");
-            var deckPort = new IntegerField("OBS WebSocket port") { value = 4455 }; deckCard.Add(deckPort);
-            var deckPassword = new TextField("OBS password") { isPasswordField = true }; deckCard.Add(deckPassword);
-            var deckRows = new VisualElement(); deckCard.Add(deckRows);
-            var deckStatus = Status(deckCard);
-            var deckSlots = new List<(string Id, TextField Label, DropdownField Kind, TextField Target)>();
-            void AddDeckRow(JObject slot = null)
-            {
-                if (deckSlots.Count >= 24) { deckStatus.text = "A hotkey deck supports up to 24 buttons."; return; }
-                string id = (string)slot?["id"] ?? Guid.NewGuid().ToString("N");
-                var row = new VisualElement(); row.style.flexDirection = FlexDirection.Row; deckRows.Add(row);
-                var label = new TextField { value = (string)slot?["label"] ?? "New button" }; label.style.flexGrow = 1; row.Add(label);
-                var kind = new DropdownField(new List<string> { "Avatar pose", "OBS scene" }, (string)slot?["kind"] == "scene" ? 1 : 0); row.Add(kind);
-                var target = new TextField { value = (string)slot?["target"] ?? "greeting_wave" }; target.style.flexGrow = 1; row.Add(target);
-                var entry = (Id: id, Label: label, Kind: kind, Target: target);
-                deckSlots.Add(entry);
-                row.Add(new Button(() => { deckSlots.Remove(entry); row.RemoveFromHierarchy(); }) { text = "Remove" });
-            }
-            void LoadDeck()
-            {
-                backend.Api("/api/hotkey-deck", null, (json, error) =>
-                {
-                    if (!alive()) return;
-                    if (error != null) { deckStatus.text = error; return; }
-                    try
-                    {
-                        var data = JObject.Parse(json); deckRows.Clear(); deckSlots.Clear();
-                        deckPort.SetValueWithoutNotify((int?)data["port"] ?? 4455);
-                        foreach (var slot in (data["slots"] as JArray ?? new JArray()).OfType<JObject>()) AddDeckRow(slot);
-                        deckStatus.text = deckSlots.Count == 0 ? "No phone buttons yet." : deckSlots.Count + " phone button(s) saved.";
-                    }
-                    catch (Exception) { deckStatus.text = "The hotkey deck returned an unreadable response."; }
-                });
-            }
-            Add(deckCard, "Add phone button", () => AddDeckRow());
-            Add(deckCard, "List OBS scenes", () => backend.Api("/api/hotkey-deck/scenes", null, (json, error) =>
-            {
-                if (!alive()) return;
-                if (error != null) { deckStatus.text = error; return; }
-                try
-                {
-                    var scenes = (JObject.Parse(json)["scenes"] as JArray ?? new JArray()).OfType<JObject>().Select(scene => (string)scene["sceneName"]).Where(name => !string.IsNullOrEmpty(name)).ToList();
-                    deckStatus.text = scenes.Count == 0 ? "OBS has no scenes." : "OBS scenes: " + string.Join(", ", scenes.Take(12));
-                }
-                catch (Exception) { deckStatus.text = "The OBS scene list returned an unreadable response."; }
-            }));
-            Add(deckCard, "Save hotkey deck", () =>
-            {
-                var slots = new JArray();
-                foreach (var entry in deckSlots)
-                {
-                    string label = (entry.Label.value ?? "").Trim(), target = (entry.Target.value ?? "").Trim();
-                    if (label.Length == 0 || target.Length == 0) { deckStatus.text = "Every phone button needs a label and a target."; return; }
-                    slots.Add(new JObject { ["id"] = entry.Id, ["label"] = label, ["kind"] = entry.Kind.index == 1 ? "scene" : "pose", ["target"] = target });
-                }
-                backend.Api("/api/hotkey-deck", new JObject { ["port"] = deckPort.value, ["password"] = deckPassword.value ?? "", ["slots"] = slots }.ToString(), (json, error) =>
-                {
-                    if (!alive()) return;
-                    deckPassword.SetValueWithoutNotify("");
-                    if (error != null) { deckStatus.text = error; return; }
-                    deckStatus.text = "Phone deck saved. It appears in Sakura Mobile when this PC is connected.";
-                    LoadDeck();
-                });
-            });
-            LoadDeck();
-
             var homeCard = Card("Smart home");
             var homeEnabled = new Toggle("Enable Zigbee2MQTT"); homeCard.Add(homeEnabled);
             var homeHost = new TextField("Broker IP"); homeCard.Add(homeHost);
@@ -544,6 +480,246 @@ namespace Sakura.Unity
                 });
             });
             LoadHome();
+        }
+
+        private static void BuildDeck(VisualElement deckCard, SakuraBackend backend, Func<bool> alive)
+        {
+            var deckPort = new IntegerField("OBS WebSocket port") { value = 4455 };
+            var deckPassword = new TextField("OBS password") { isPasswordField = true };
+            deckCard.Add(deckPort);
+            deckCard.Add(deckPassword);
+            var deckRows = new VisualElement();
+            var deckStatus = new Label { enableRichText = false };
+            deckStatus.style.whiteSpace = WhiteSpace.Normal;
+            var deckSlots = new List<(string Id, TextField Label, DropdownField Kind, TextField Target)>();
+            bool deckReady = false;
+            void AddDeckRow(JObject slot = null)
+            {
+                if (deckSlots.Count >= 24) { deckStatus.text = "A hotkey deck supports up to 24 buttons."; return; }
+                string id = (string)slot?["id"] ?? Guid.NewGuid().ToString("N");
+                var row = new VisualElement(); row.AddToClassList("card"); deckRows.Add(row);
+                var label = new TextField("Button label") { value = (string)slot?["label"] ?? "New button" }; row.Add(label);
+                var kind = new DropdownField("Action", new List<string> { "Avatar pose", "OBS scene" }, (string)slot?["kind"] == "scene" ? 1 : 0); row.Add(kind);
+                var target = new TextField("Target") { value = (string)slot?["target"] ?? "greeting_wave" }; row.Add(target);
+                var entry = (Id: id, Label: label, Kind: kind, Target: target);
+                deckSlots.Add(entry);
+                row.Add(new Button(() => { deckSlots.Remove(entry); row.RemoveFromHierarchy(); }) { text = "Remove" });
+            }
+            void LoadDeck()
+            {
+                backend.Api("/api/hotkey-deck", null, (json, error) =>
+                {
+                    if (!alive() || deckCard.panel == null) return;
+                    if (error != null) { deckStatus.text = error; return; }
+                    try
+                    {
+                        var data = JObject.Parse(json); deckRows.Clear(); deckSlots.Clear();
+                        deckPort.SetValueWithoutNotify((int?)data["port"] ?? 4455);
+                        foreach (var slot in (data["slots"] as JArray ?? new JArray()).OfType<JObject>()) AddDeckRow(slot);
+                        deckStatus.text = deckSlots.Count == 0 ? "No phone buttons yet." : deckSlots.Count + " phone button(s) saved.";
+                        deckReady = true;
+                    }
+                    catch (Exception) { deckStatus.text = "The hotkey deck returned an unreadable response."; }
+                });
+            }
+            var saveDeck = new Button { text = "Save OBS settings and phone deck" };
+            deckCard.Add(saveDeck);
+            Action resetObs = BuildObsControls(deckCard, backend, alive, sceneName =>
+            {
+                if (!deckReady) { deckStatus.text = "The phone deck is still loading."; return; }
+                if (sceneName.Length > 200)
+                {
+                    deckStatus.text = "Scene names on the phone deck can be up to 200 characters.";
+                    return;
+                }
+                AddDeckRow(new JObject { ["label"] = sceneName.Length <= 60 ? sceneName : sceneName.Substring(0, 60),
+                    ["kind"] = "scene", ["target"] = sceneName });
+            });
+            deckCard.Add(new Label("Phone hotkey deck"));
+            deckCard.Add(deckRows);
+            deckCard.Add(deckStatus);
+            deckCard.Add(new Button(() => { if (deckReady) AddDeckRow(); }) { text = "Add phone button" });
+            saveDeck.clicked += () =>
+            {
+                if (!deckReady) { deckStatus.text = "The saved phone deck must load before you can edit it."; return; }
+                var slots = new JArray();
+                foreach (var entry in deckSlots)
+                {
+                    bool scene = entry.Kind.index == 1;
+                    string label = (entry.Label.value ?? "").Trim();
+                    string target = entry.Target.value ?? "";
+                    if (!scene) target = target.Trim();
+                    if (label.Length == 0 || string.IsNullOrWhiteSpace(target)) { deckStatus.text = "Every phone button needs a label and a target."; return; }
+                    slots.Add(new JObject { ["id"] = entry.Id, ["label"] = label, ["kind"] = scene ? "scene" : "pose", ["target"] = target });
+                }
+                var payload = new JObject { ["port"] = deckPort.value, ["password"] = deckPassword.value ?? "", ["slots"] = slots };
+                deckPassword.SetValueWithoutNotify("");
+                saveDeck.SetEnabled(false);
+                backend.Api("/api/hotkey-deck", payload.ToString(), (_, error) =>
+                {
+                    if (!alive() || deckCard.panel == null) return;
+                    saveDeck.SetEnabled(true);
+                    if (error != null) { deckStatus.text = error; return; }
+                    resetObs();
+                    deckStatus.text = "OBS settings and phone deck saved.";
+                });
+            };
+            deckCard.RegisterCallback<DetachFromPanelEvent>(_ => deckPassword.SetValueWithoutNotify(""));
+            LoadDeck();
+        }
+
+        private static Action BuildObsControls(VisualElement card, SakuraBackend backend, Func<bool> alive, Action<string> addToDeck)
+        {
+            const string route = "/api/unity/obs";
+            var status = new Label { enableRichText = false };
+            status.style.whiteSpace = WhiteSpace.Normal;
+            var output = new Label { enableRichText = false };
+            output.style.whiteSpace = WhiteSpace.Normal;
+            var inputStatus = new Label { enableRichText = false };
+            inputStatus.style.whiteSpace = WhiteSpace.Normal;
+            var scene = new DropdownField("Program scene", new List<string>(), -1);
+            var input = new DropdownField("OBS input", new List<string>(), -1);
+            var refresh = new Button { text = "Refresh OBS" };
+            var switchScene = new Button { text = "Switch program scene" };
+            var addScene = new Button { text = "Add selected scene to phone deck" };
+            var saveReplay = new Button { text = "Save replay clip" };
+            var mute = new Button { text = "Mute input" };
+            var unmute = new Button { text = "Unmute input" };
+
+            card.Add(refresh);
+            card.Add(status);
+            card.Add(output);
+            card.Add(scene);
+            card.Add(switchScene);
+            card.Add(addScene);
+            card.Add(saveReplay);
+            card.Add(input);
+            card.Add(inputStatus);
+            card.Add(mute);
+            card.Add(unmute);
+
+            string programScene = null;
+            bool? inputMuted = null;
+            bool busy = false, replayActive = false;
+            int version = 0;
+
+            void UpdateControls()
+            {
+                bool hasScene = scene.choices.Contains(scene.value);
+                bool hasInput = input.choices.Contains(input.value);
+                refresh.SetEnabled(!busy);
+                scene.SetEnabled(!busy && scene.choices.Count > 0);
+                switchScene.SetEnabled(!busy && hasScene && scene.value != programScene);
+                addScene.SetEnabled(!busy && hasScene);
+                saveReplay.SetEnabled(!busy && replayActive);
+                input.SetEnabled(!busy && input.choices.Count > 0);
+                mute.SetEnabled(!busy && hasInput && inputMuted == false);
+                unmute.SetEnabled(!busy && hasInput && inputMuted == true);
+            }
+
+            void Reset()
+            {
+                version++;
+                busy = replayActive = false;
+                programScene = null;
+                inputMuted = null;
+                scene.choices = new List<string>();
+                scene.SetValueWithoutNotify(null);
+                input.choices = new List<string>();
+                input.SetValueWithoutNotify(null);
+                status.text = "Refresh OBS to use the saved connection.";
+                output.text = inputStatus.text = "";
+                UpdateControls();
+            }
+
+            void Call(JObject payload, Label message, string pending, Action<JObject> completed)
+            {
+                if (busy) return;
+                int requestVersion = ++version;
+                busy = true;
+                message.text = pending;
+                UpdateControls();
+                backend.Api(route, payload?.ToString(), (json, error) =>
+                {
+                    if (!alive() || card.panel == null || version != requestVersion) return;
+                    busy = false;
+                    if (error != null) message.text = error;
+                    else
+                    {
+                        try { completed(JObject.Parse(json)); }
+                        catch (Exception) { message.text = "OBS returned an unreadable response."; }
+                    }
+                    UpdateControls();
+                });
+            }
+
+            void ShowProgram()
+            {
+                status.text = scene.choices.Count == 0 ? "OBS has no scenes."
+                    : "Current program scene: " + (programScene ?? "Unknown");
+            }
+
+            void ShowMute(JObject data)
+            {
+                inputMuted = data.Value<bool?>("input_muted");
+                inputStatus.text = inputMuted.HasValue ? (inputMuted.Value ? "Muted in OBS" : "Unmuted in OBS")
+                    : "OBS did not report mute state for this input.";
+            }
+
+            void ReadMute()
+            {
+                inputMuted = null;
+                if (input.choices.Contains(input.value))
+                    Call(new JObject { ["action"] = "read_mute", ["name"] = input.value }, inputStatus, "Checking input…", ShowMute);
+            }
+
+            void SetMute(bool muted)
+            {
+                inputMuted = null;
+                Call(new JObject { ["action"] = "set_mute", ["name"] = input.value, ["muted"] = muted },
+                    inputStatus, "Updating input…", ShowMute);
+            }
+
+            refresh.clicked += () =>
+            {
+                string previousInput = input.value;
+                Reset();
+                Call(null, status, "Checking OBS…", data =>
+                {
+                    programScene = data.Value<string>("program_scene");
+                    scene.choices = data["scenes"].Values<string>().Distinct().ToList();
+                    scene.SetValueWithoutNotify(scene.choices.Contains(programScene) ? programScene : scene.choices.FirstOrDefault());
+                    ShowProgram();
+
+                    bool? replay = data.Value<bool?>("replay_active");
+                    replayActive = replay == true;
+                    output.text = replayActive ? "Replay buffer active" : replay.HasValue
+                        ? "Start the replay buffer in OBS to save clips." : "Replay buffer unavailable. Check OBS output settings.";
+
+                    if (data["inputs"] is JArray inputs)
+                    {
+                        input.choices = inputs.Values<string>().Distinct().OrderBy(name => name).ToList();
+                        if (input.choices.Contains(previousInput))
+                        {
+                            input.SetValueWithoutNotify(previousInput);
+                            ReadMute();
+                        }
+                        else inputStatus.text = input.choices.Count == 0 ? "OBS has no inputs." : "Choose an input to check mute state.";
+                    }
+                    else inputStatus.text = "OBS inputs are unavailable.";
+                });
+            };
+            scene.RegisterValueChangedCallback(_ => UpdateControls());
+            input.RegisterValueChangedCallback(_ => ReadMute());
+            switchScene.clicked += () => Call(new JObject { ["action"] = "switch_scene", ["name"] = scene.value },
+                status, "Switching scenes…", data => { programScene = data.Value<string>("program_scene"); ShowProgram(); });
+            addScene.clicked += () => addToDeck(scene.value);
+            saveReplay.clicked += () => Call(new JObject { ["action"] = "save_replay" }, output,
+                "Requesting replay save…", _ => output.text = "Replay save requested in OBS.");
+            mute.clicked += () => SetMute(true);
+            unmute.clicked += () => SetMute(false);
+            Reset();
+            return Reset;
         }
     }
 }

@@ -1,9 +1,12 @@
 using System;
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.UIElements;
@@ -19,6 +22,10 @@ namespace Sakura.Unity
             public Image Image;
             public Label Status;
             public string Path;
+            public string CacheFile;
+            public Texture2D Thumbnail;
+            public bool ReadingThumbnail;
+            public bool CheckedThumbnail;
         }
 
         public const int PreviewLayer = 29;
@@ -48,6 +55,158 @@ namespace Sakura.Unity
             previews.source = folder; current = previews;
             pickerRoot.RegisterCallback<DetachFromPanelEvent>(_ => previews.Close());
             return previews;
+        }
+
+        public void SetSource(string sourceFolder) => source = sourceFolder;
+
+        private static string CacheRoot()
+        {
+            string cacheRoot = Application.persistentDataPath;
+            return Application.platform == RuntimePlatform.WindowsPlayer
+                ? Path.Combine(Path.GetDirectoryName(cacheRoot), "Sakura") : cacheRoot;
+        }
+
+        private static bool IsBundledSample(string relative) =>
+            relative == SakuraAvatarViewport.SampleAvatar || relative == SakuraAvatarViewport.AppleSampleAvatar;
+
+        private Task<string> FindCacheFile(string relative)
+        {
+            string folder = source, cacheRoot = CacheRoot();
+            // The sample resolver may extract a bundled Unity asset on the main thread.
+            if (IsBundledSample(relative))
+                return Task.FromResult(PreviewCacheFile(folder, relative, cacheRoot));
+            return Task.Run(() => PreviewCacheFile(folder, relative, cacheRoot));
+        }
+
+        private static string PreviewCacheFile(string folder, string relative, string cacheRoot)
+        {
+            try
+            {
+                string path = ResolvePreviewPath(folder, relative);
+                var file = new FileInfo(path);
+                var mapping = new FileInfo(Path.Combine(file.DirectoryName, "textures.json"));
+                string stamp = $"{path}|{file.Length}|{file.LastWriteTimeUtc.Ticks}|{file.Directory.LastWriteTimeUtc.Ticks}|{mapping.LastWriteTimeUtc.Ticks}";
+                using var hash = SHA256.Create();
+                string name = BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(stamp))).Replace("-", "");
+                return Path.Combine(cacheRoot, "model-previews-v1", name + ".png");
+            }
+            catch (Exception error) when (error is IOException || error is ArgumentException || error is UnauthorizedAccessException)
+            { return null; }
+        }
+
+        private async void ShowThumbnail(Card card)
+        {
+            if (closed || card.ReadingThumbnail || card.CheckedThumbnail || active == card || !IsVisible(card.Element)) return;
+            card.ReadingThumbnail = true;
+            Texture2D result = null;
+            try
+            {
+                string path = card.CacheFile;
+                string folder = source, relative = card.Path, cacheRoot = CacheRoot();
+                if (path == null && IsBundledSample(relative)) path = PreviewCacheFile(folder, relative, cacheRoot);
+                var cached = await Task.Run(() =>
+                {
+                    string file = path ?? (IsBundledSample(relative) ? null : PreviewCacheFile(folder, relative, cacheRoot));
+                    return (file, png: file == null ? null : ReadThumbnail(file));
+                });
+                if (this == null || closed || active == card || !IsVisible(card.Element)) return;
+                card.CacheFile ??= cached.file;
+                card.CheckedThumbnail = true;
+                if (cached.png == null) return;
+                result = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                if (!result.LoadImage(cached.png, true)) return;
+                card.Thumbnail = result; result = null;
+                card.Image.image = card.Thumbnail;
+                card.Image.style.display = DisplayStyle.Flex;
+                card.Status.text = "";
+            }
+            finally
+            {
+                card.ReadingThumbnail = false;
+                if (result != null) Destroy(result);
+            }
+        }
+
+        private static byte[] ReadThumbnail(string path)
+        {
+            try
+            {
+                const int maxBytes = 256 * 1024;
+                using var stream = File.OpenRead(path);
+                if (stream.Length < 33 || stream.Length > maxBytes) return null;
+                var png = new byte[(int)stream.Length];
+                for (int offset = 0; offset < png.Length;)
+                {
+                    int count = stream.Read(png, offset, png.Length - offset);
+                    if (count == 0) return null;
+                    offset += count;
+                }
+                return png[0] == 137 && png[1] == 80 && png[2] == 78 && png[3] == 71 &&
+                    png[16] == 0 && png[17] == 0 && png[18] == 0 && png[19] == PreviewSize &&
+                    png[20] == 0 && png[21] == 0 && png[22] == 0 && png[23] == PreviewSize ? png : null;
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+        }
+
+        private async Task CacheFrame(string path, CancellationToken token)
+        {
+            if (path == null || texture == null || File.Exists(path)) return;
+            byte[] pixels = null;
+            if (SystemInfo.supportsAsyncGPUReadback)
+            {
+                var snapshot = RenderTexture.GetTemporary(PreviewSize, PreviewSize, 0, RenderTextureFormat.ARGB32);
+                try
+                {
+                    Graphics.Blit(texture, snapshot);
+                    var readback = await AsyncGPUReadback.RequestAsync(snapshot, 0, TextureFormat.RGBA32);
+                    token.ThrowIfCancellationRequested();
+                    if (!readback.hasError) pixels = readback.GetData<byte>().ToArray();
+                }
+                finally { RenderTexture.ReleaseTemporary(snapshot); }
+            }
+            if (!HasVisiblePixels(pixels))
+            {
+                token.ThrowIfCancellationRequested();
+                var previous = RenderTexture.active;
+                var image = new Texture2D(PreviewSize, PreviewSize, TextureFormat.RGBA32, false);
+                try
+                {
+                    RenderTexture.active = texture;
+                    image.ReadPixels(new Rect(0, 0, PreviewSize, PreviewSize), 0, 0);
+                    pixels = image.GetRawTextureData<byte>().ToArray();
+                }
+                finally { RenderTexture.active = previous; Destroy(image); }
+            }
+            await Task.Run(() => WriteThumbnail(path, pixels, token), token);
+        }
+
+        private static void WriteThumbnail(string path, byte[] pixels, CancellationToken token)
+        {
+            if (!HasVisiblePixels(pixels) || File.Exists(path)) return;
+            string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                var png = ImageConversion.EncodeArrayToPNG(pixels, GraphicsFormat.R8G8B8A8_UNorm, PreviewSize, PreviewSize);
+                File.WriteAllBytes(temporary, png);
+                token.ThrowIfCancellationRequested();
+                File.Move(temporary, path);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            finally
+            {
+                try { File.Delete(temporary); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }
+
+        private static bool HasVisiblePixels(byte[] pixels)
+        {
+            if (pixels == null) return false;
+            for (int alpha = 3; alpha < pixels.Length; alpha += 4)
+                if (pixels[alpha] >= 32) return true;
+            return false;
         }
 
         public static string ResolvePreviewPath(string sourceFolder, string relative)
@@ -82,13 +241,41 @@ namespace Sakura.Unity
             status.AddToClassList("description"); status.AddToClassList("local-preview-status");
             status.style.fontSize = 10; status.style.marginTop = 3; status.style.marginBottom = 0;
             card.style.flexDirection = FlexDirection.Column;
-            card.Insert(0, image); card.Add(status);
+            card.Insert(0, image);
+            if (card is Button button && !string.IsNullOrEmpty(button.text))
+            {
+                var title = new Label(button.text) { pickingMode = PickingMode.Ignore };
+                title.AddToClassList("local-preview-title");
+                button.tooltip = button.text;
+                button.text = "";
+                button.Add(title);
+            }
+            card.Add(status);
             var binding = new Card { Element = card, Image = image, Status = status, Path = relativeModelPath };
-            card.RegisterCallback<PointerEnterEvent>(_ => Begin(binding));
-            card.RegisterCallback<PointerLeaveEvent>(_ => End(binding));
-            card.RegisterCallback<FocusInEvent>(_ => Begin(binding));
-            card.RegisterCallback<FocusOutEvent>(_ => End(binding));
-            card.RegisterCallback<DetachFromPanelEvent>(_ => End(binding));
+            var hover = card.schedule.Execute(() => Begin(binding)).StartingIn(220);
+            hover.Pause();
+            void CancelHover()
+            {
+                hover.Pause();
+                End(binding);
+            }
+            card.RegisterCallback<PointerEnterEvent>(_ => hover.ExecuteLater(220));
+            card.RegisterCallback<PointerLeaveEvent>(_ => CancelHover());
+            card.RegisterCallback<FocusInEvent>(_ => hover.ExecuteLater(220));
+            card.RegisterCallback<FocusOutEvent>(_ => CancelHover());
+            IVisualElementScheduledItem refresh = null;
+            refresh = card.schedule.Execute(() =>
+            {
+                if (binding.CheckedThumbnail) refresh.Pause();
+                else ShowThumbnail(binding);
+            }).Every(750);
+            card.RegisterCallback<DetachFromPanelEvent>(_ =>
+            {
+                refresh.Pause();
+                CancelHover();
+                if (binding.Thumbnail != null) Destroy(binding.Thumbnail);
+                binding.Thumbnail = null;
+            });
         }
 
         private void Begin(Card card)
@@ -97,7 +284,8 @@ namespace Sakura.Unity
             StopPreview(); active = card;
             cancellation = new CancellationTokenSource();
             int request = ++revision;
-            card.Status.text = "Loading preview…"; Loading = true;
+            if (card.Status != null && card.Thumbnail == null) card.Status.text = "Loading preview…";
+            Loading = true;
             Load(card, request, cancellation.Token);
         }
 
@@ -107,7 +295,13 @@ namespace Sakura.Unity
             GameObject loaded = null;
             try
             {
-                string path = ResolvePreviewPath(source, card.Path);
+                string folder = source;
+                string relative = card.Path;
+                string path = relative == SakuraAvatarViewport.SampleAvatar || relative == SakuraAvatarViewport.AppleSampleAvatar
+                    ? ResolvePreviewPath(folder, relative)
+                    : await Task.Run(() => ResolvePreviewPath(folder, relative), token);
+                token.ThrowIfCancellationRequested();
+                card.CacheFile ??= await FindCacheFile(relative);
                 await ImportGate.WaitAsync(token); entered = true;
                 token.ThrowIfCancellationRequested();
                 if (path.EndsWith(".vrm", StringComparison.OrdinalIgnoreCase))
@@ -116,8 +310,9 @@ namespace Sakura.Unity
                         materialGenerator: new UrpVrm10MaterialDescriptorGenerator(), ct: token);
                     loaded = vrm == null ? null : vrm.gameObject;
                 }
-                else if (path.EndsWith(".pmx", StringComparison.OrdinalIgnoreCase)) loaded = await SakuraModelImport.LoadPmx(path, token, _ => { });
+                else if (path.EndsWith(".pmx", StringComparison.OrdinalIgnoreCase)) loaded = await SakuraModelImport.LoadPmx(path, token, _ => { }, thumbnail: true);
                 else loaded = SakuraModelImport.LoadLive2D(path);
+                loaded?.GetComponent<SakuraPmxModel>()?.EnableAvatarFill();
                 token.ThrowIfCancellationRequested();
                 if (loaded == null) throw new InvalidDataException("The model importer returned no preview.");
                 if (this == null || closed || request != revision || !IsVisible(card.Element)) return;
@@ -138,14 +333,30 @@ namespace Sakura.Unity
                 await Task.Yield();
                 if (this == null || closed || request != revision || previewModel == null) return;
                 FrameModel(); camera.enabled = true;
-                card.Image.image = texture; card.Image.style.display = DisplayStyle.Flex;
-                card.Status.text = portrait ? "Live2D portrait" : "Rotating preview";
+                if (card.Image != null)
+                {
+                    card.Image.image = texture; card.Image.style.display = DisplayStyle.Flex;
+                    card.Status.text = "";
+                }
+                if (card.CacheFile != null && !File.Exists(card.CacheFile))
+                {
+                    await AwaitPreviewFrame(token);
+                    if (this != null && !closed && request == revision)
+                    {
+                        await CacheFrame(card.CacheFile, token);
+                        if (File.Exists(card.CacheFile) && card.Thumbnail == null) card.CheckedThumbnail = false;
+                    }
+                }
             }
             catch (OperationCanceledException) { }
             catch (Exception error)
             {
                 if (this != null && !closed && request == revision)
-                { StopPreview(); card.Status.text = "Preview unavailable"; card.Element.tooltip = error.Message; }
+                {
+                    StopPreview();
+                    if (card.Element != null && card.Thumbnail == null)
+                    { card.Status.text = "Preview unavailable"; card.Element.tooltip = error.Message; }
+                }
             }
             finally
             {
@@ -153,6 +364,13 @@ namespace Sakura.Unity
                 if (entered) ImportGate.Release();
                 if (this != null && request == revision) Loading = false;
             }
+        }
+
+        private async Task AwaitPreviewFrame(CancellationToken token)
+        {
+            int frame = Time.frameCount;
+            while (!token.IsCancellationRequested && this != null && !closed && Time.frameCount - frame < 2)
+                await Task.Yield();
         }
 
         private void CreateCamera(bool live2D)
@@ -180,6 +398,8 @@ namespace Sakura.Unity
             if (renderers.Length == 0) throw new InvalidDataException("The model has no visible renderers.");
             var bounds = renderers[0].bounds;
             foreach (var renderer in renderers.Skip(1)) bounds.Encapsulate(renderer.bounds);
+            if (portrait && SakuraAvatarViewport.Live2DModelBounds(previewModel) is Bounds live2DBounds)
+                bounds = live2DBounds;
             Vector3 center = bounds.center;
             float halfHeight = Mathf.Max(bounds.extents.y, bounds.extents.x);
             if (portrait) { center += Vector3.up * bounds.extents.y * .35f; halfHeight *= .7f; }
@@ -202,7 +422,15 @@ namespace Sakura.Unity
         {
             revision++; cancellation?.Cancel(); cancellation?.Dispose(); cancellation = null;
             Loading = false; PreviewPath = null;
-            if (active != null) { active.Image.image = null; active.Image.style.display = DisplayStyle.None; active.Status.text = "Hover to preview"; active = null; }
+            var previousCard = active;
+            active = null;
+            if (previousCard?.Image != null)
+            {
+                previousCard.Image.image = previousCard.Thumbnail;
+                previousCard.Image.style.display = previousCard.Thumbnail == null ? DisplayStyle.None : DisplayStyle.Flex;
+                previousCard.Status.text = previousCard.Thumbnail == null ? "Hover to preview" : "";
+                ShowThumbnail(previousCard);
+            }
             if (camera != null) camera.enabled = false;
             if (previewModel != null) { previewModel.SetActive(false); Destroy(previewModel); previewModel = null; }
         }

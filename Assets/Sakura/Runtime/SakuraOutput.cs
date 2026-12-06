@@ -21,6 +21,8 @@ namespace Sakura.Unity
         public bool LowPower { get; private set; }
         public int CompactFrameRate { get; private set; } = 30;
         public bool Recording => recorder != null;
+        public bool CaptureActive => Recording || SavingRecording || screenshot || externalOutput ||
+            Array.Exists(Channels, channel => channel.Enabled || channel.Busy) || motionRecorder?.Recording == true;
         public bool SavingRecording { get; private set; }
         public string EncoderPath { get; set; }
         public long CapturedFrames { get; private set; }
@@ -248,7 +250,10 @@ namespace Sakura.Unity
                 CapturedFrames++;
                 if (recorder != null || shot)
                 {
-                    var straight = (byte[])bytes.Clone(); StraightAlpha(straight, capture.sRGB);
+                    // Stream senders need the original frame; the encoder can own it otherwise.
+                    var straight = Array.Exists(Channels, channel => channel.Enabled && !channel.Busy && !channel.Uploading)
+                        ? (byte[])bytes.Clone() : bytes;
+                    StraightAlpha(straight, capture.sRGB);
                     if (recorder != null && recorder.Size == size) recorder.Submit(straight);
                     if (shot) SavePng(straight, size.x, size.y);
                 }

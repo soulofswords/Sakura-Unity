@@ -15,7 +15,7 @@ namespace Sakura.Unity
         private readonly SakuraBackend backend;
         private readonly VisualElement host, body;
         private readonly Label status;
-        private ScrollView tabs;
+        private readonly VisualElement tabs;
         private string[] pages;
         private readonly Action<string> applyTheme;
         private readonly Action<VisualElement> modelsTabExtra;
@@ -25,6 +25,7 @@ namespace Sakura.Unity
         private SakuraSpeakerProfiles speakerProfiles;
         private string selected = "General";
         private bool saving, previewing, alive = true, languageRenderQueued;
+        private int voicePreviewRevision;
 
         public SakuraSettingsPanel(SakuraBackend backend, VisualElement host, Action<string> applyTheme, string initialTab = "General", bool showTabs = true, Action<VisualElement> modelsTabExtra = null)
         {
@@ -35,9 +36,10 @@ namespace Sakura.Unity
             host.Add(this.host);
             host = this.host;
             host.RegisterCallback<DetachFromPanelEvent>(evt => { alive = false; SakuraLocalization.LanguageChanged -= OnLanguageChanged; speakerProfiles?.Dispose(); ClearSecrets(); });
-            tabs = new ScrollView(ScrollViewMode.Horizontal); tabs.AddToClassList("settings-tabs"); host.Add(tabs);
+            tabs = new VisualElement();
+            tabs.AddToClassList("settings-tabs");
             tabs.style.display = showTabs ? DisplayStyle.Flex : DisplayStyle.None;
-            tabs.contentContainer.style.flexDirection = FlexDirection.Row;
+            host.Add(tabs);
             pages = backend.Mode == "VTuber"
                 ? new[] { "Voice", "General", "Models", "Theme", "Camera & Audio" }
                 : new[] { "Voice", "General", "Models", "Theme", "AI & LLM", "Camera & Audio", "Assistant" };
@@ -55,7 +57,7 @@ namespace Sakura.Unity
 
         private void BuildTabs()
         {
-            tabs.contentContainer.Clear();
+            tabs.Clear();
             foreach (string title in pages)
             {
                 string tab = title;
@@ -65,7 +67,7 @@ namespace Sakura.Unity
                 string icon = TabIcon(tab);
                 if (icon != null) button.Add(new Image { image = Resources.Load<Texture2D>("Sakura/Icons/" + icon) });
                 button.Add(new Label(TabLabel(tab)));
-                tabs.contentContainer.Add(button);
+                tabs.Add(button);
             }
         }
 
@@ -105,6 +107,39 @@ namespace Sakura.Unity
                 AddButton(SakuraLocalization.L("settings.connection.retry", "Connect again"), () => { RefreshConnection(); backend.Connect(); }, connectionCard);
                 connectionCard.schedule.Execute(RefreshConnection).Every(1000);
                 RefreshConnection();
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+                if (!Application.isEditor && !backend.VtuberEdition)
+                {
+                    var startup = Card(SakuraLocalization.L("settings.startup.title", "Windows startup"));
+                    var run = new Toggle(SakuraLocalization.L("settings.startup.run", "Open Sakura when I sign in"));
+                    startup.Add(run);
+                    Text(SakuraLocalization.L("settings.startup.resume", "Sakura opens in Companion with your saved AI provider and model."), "description", startup);
+                    var notice = new Label(); notice.AddToClassList("description"); startup.Add(notice);
+                    notice.style.display = DisplayStyle.None;
+
+                    void ShowStartupError()
+                    {
+                        notice.text = SakuraLocalization.L("settings.startup.error", "Windows startup settings could not be updated.");
+                        notice.style.display = DisplayStyle.Flex;
+                    }
+
+                    try { run.SetValueWithoutNotify(SakuraWindow.IsWindowsStartupRegistered()); }
+                    catch (Exception) { run.SetEnabled(false); ShowStartupError(); }
+                    run.RegisterValueChangedCallback(change =>
+                    {
+                        try
+                        {
+                            SakuraWindow.SetWindowsStartup(change.newValue);
+                            notice.style.display = DisplayStyle.None;
+                        }
+                        catch (Exception)
+                        {
+                            run.SetValueWithoutNotify(change.previousValue);
+                            ShowStartupError();
+                        }
+                    });
+                }
+#endif
                 var card = Card(SakuraLocalization.L("settings.updates.title", "Updates & reinstall"));
                 Check(card, SakuraLocalization.L("settings.updates.keep", "Keep my settings when reinstalling"), "preserve_configuration_on_reinstall");
                 Text(SakuraLocalization.L("settings.updates.keepDescription", "Keep your preferences through app updates and reinstalls. Your imported models, voices and artwork are kept."), "description", card);
@@ -366,7 +401,7 @@ namespace Sakura.Unity
                     RenderVoiceLibrary(libraryContents, options, voices, ids);
                 });
                 AddButton(SakuraLocalization.L("settings.voice.preview", "Preview voice"), PreviewVoice, card);
-                AddButton(SakuraLocalization.L("settings.voice.stop", "Stop speaking"), () => backend.GetComponent<SakuraVoice>()?.StopSpeaking(), card);
+                AddButton(SakuraLocalization.L("settings.voice.stop", "Stop speaking"), StopVoicePreview, card);
                 if (backend.Mode == "Companion" && backend.GetComponent<SakuraVoice>() is SakuraVoice interruptVoice)
                 {
                     var output = new DropdownField(SakuraLocalization.L("settings.voice.listenMode", "How you listen"), new List<string> { SakuraLocalization.L("settings.voice.speakers", "Speakers · echo-resistant barge-in"), SakuraLocalization.L("settings.voice.headphones", "Headphones · immediate barge-in") }, interruptVoice.Output == SakuraVoice.AudioOutput.Speakers ? 0 : 1);
@@ -758,16 +793,29 @@ namespace Sakura.Unity
             }
         }
 
+        private void StopVoicePreview()
+        {
+            voicePreviewRevision++;
+            if (previewing)
+            {
+                previewing = false;
+                status.text = SakuraLocalization.L("settings.voice.previewStopped", "Voice preview stopped.");
+            }
+            backend.GetComponent<SakuraVoice>()?.StopSpeaking();
+        }
+
         private void PreviewVoice()
         {
             var voice = backend.GetComponent<SakuraVoice>();
             if (voice == null) { status.text = SakuraLocalization.L("settings.voice.nativeUnavailable", "Native voice playback is unavailable."); return; }
             if (previewing || backend.Busy || voice.Speaking) { status.text = SakuraLocalization.L("settings.voice.waitReplyOrPreview", "Wait for the current reply or preview to finish before previewing a voice."); return; }
             previewing = true;
+            int request = ++voicePreviewRevision;
             status.text = SakuraLocalization.L("settings.voice.preparingPreview", "Preparing voice preview…");
             string mode = backend.Mode;
             backend.Api("/api/unity/start-services", "{}", (_, serviceError) =>
             {
+                if (request != voicePreviewRevision) return;
                 if (!alive || backend.Mode != mode) { previewing = false; return; }
                 if (serviceError != null) { previewing = false; status.text = serviceError; return; }
                 bool customVoice = ((string)Value("selected_voice") ?? "").StartsWith("rvc_", StringComparison.Ordinal);
@@ -786,6 +834,7 @@ namespace Sakura.Unity
                 };
                 backend.Api("/api/tts/test", payload.ToString(Formatting.None), (json, error) =>
                 {
+                    if (request != voicePreviewRevision) return;
                     previewing = false;
                     if (!alive || backend.Mode != mode) return;
                     if (error != null) { status.text = error; return; }

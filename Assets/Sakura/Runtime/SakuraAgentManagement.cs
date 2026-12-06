@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -8,6 +9,13 @@ namespace Sakura.Unity
 {
     public sealed partial class SakuraAgentPanel
     {
+        private string workflowPackDraft = "";
+        private JArray reviewedWorkflowPack;
+        private bool workflowImportInProgress;
+        private bool bundledSkillsOpen;
+        private bool agencySkillsOpen;
+        private string bundledSkillQuery = "";
+
         private void BuildHistory()
         {
             Text("Session history", content, "card-title");
@@ -52,7 +60,7 @@ namespace Sakura.Unity
                 string id = (string)run["id"];
                 if (ValidId(id)) Button(((string)run["title"] ?? (string)run["goal"]) + " · " + (string)run["status"], () => { SelectTab("Tasks"); LoadTask(id); }, content);
             }
-            Button("Clear task history", () => Confirm("Clear recent tasks and archived sessions on this PC?", () => Request("/api/agent/tasks", null, _ => { taskRevision++; selected = null; ClearBrowser(); ReadPolicy(); Refresh(); }, "DELETE"), content), content).AddToClassList("agent-reject");
+            Button("Clear task history", () => Confirm("Clear recent tasks and archived sessions on this PC?", () => Request("/api/agent/tasks", null, _ => { taskRevision++; selected = null; ClearBrowser(); ApplyPolicy("ask", false); Refresh(); }, "DELETE"), content), content).AddToClassList("agent-reject");
         }
 
         private TextField Input(string label, string value = "", bool multiline = false, VisualElement parent = null)
@@ -186,20 +194,212 @@ namespace Sakura.Unity
             RefreshTelegram();
         }
 
+        private void BuildWorkflowPacks(JArray installed)
+        {
+            var packs = new Foldout { text = "Workflow packs", name = "agent-workflow-packs", value = workflowPackDraft.Length > 0 };
+            content.Add(packs);
+            Text("Share reusable procedures with another Sakura user. Imported procedures use the current Agent approval settings.", packs, "description");
+            var notice = Text("", packs, "description");
+            notice.enableRichText = false;
+
+            var export = new Foldout { text = "Export a pack", value = false };
+            packs.Add(export);
+            Text("Choose the saved procedures to share. Review them for private details before copying.", export, "description");
+            var choices = new List<(Toggle Toggle, JObject Workflow)>();
+            foreach (var workflow in installed.OfType<JObject>())
+            {
+                string name = workflow.Value<string>("name");
+                if (string.IsNullOrEmpty(name)) continue;
+                var choice = new Toggle(workflow.Value<string>("title") ?? name);
+                export.Add(choice);
+                choices.Add((choice, workflow));
+            }
+            Button("Copy selected workflows as JSON", () =>
+            {
+                try
+                {
+                    UnityEngine.GUIUtility.systemCopyBuffer = SakuraWorkflowPack.Export(choices.Where(choice => choice.Toggle.value).Select(choice => choice.Workflow));
+                    notice.text = "Workflow pack copied. Paste the JSON into a file or message to share it.";
+                }
+                catch (ArgumentException error) { notice.text = error.Message; }
+            }, export).name = "agent-workflow-pack-copy";
+
+            var draft = Input("Pack JSON", workflowPackDraft, true, packs);
+            draft.name = "agent-workflow-pack-input";
+            draft.maxLength = SakuraWorkflowPack.TextLimit + 1;
+            draft.verticalScrollerVisibility = ScrollerVisibility.Auto;
+            draft.style.maxHeight = 180;
+            var previewList = new VisualElement();
+            void ShowPreview(VisualElement list, JArray workflows, Label feedback, string source, string query = "")
+            {
+                list.Clear();
+                if (workflows == null) return;
+                foreach (var workflow in workflows.OfType<JObject>())
+                {
+                    string name = workflow.Value<string>("name");
+                    string description = workflow.Value<string>("description");
+                    if (name.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0 &&
+                        (description == null || description.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0)) continue;
+                    var review = new Foldout { text = name, value = false };
+                    list.Add(review);
+                    if (!string.IsNullOrWhiteSpace(description)) Text(description, review, "description").enableRichText = false;
+                    if (workflow["required_tools"] is JArray tools && tools.Count > 0)
+                        Text("Tools needed · " + string.Join(", ", tools.Values<string>()), review, "description");
+                    if (workflow["dependencies"] is JArray dependencies && dependencies.Count > 0)
+                        Text("Skills needed · " + string.Join(", ", dependencies.Values<string>()), review, "description");
+                    Text(workflow.Value<string>("instructions"), review, "description").enableRichText = false;
+                    bool exists = installed.Any(item => (string)item["name"] == name);
+                    if (exists) Text("Already installed", review, "description");
+                    else
+                    {
+                        Button("Import " + name, () =>
+                        {
+                            if (workflowImportInProgress) return;
+                            workflowImportInProgress = true;
+                            list.SetEnabled(false);
+                            var body = new JObject { ["markdown"] = SakuraWorkflowPack.Markdown(workflow), ["source"] = source };
+                            backend.AgentApi("/api/agent/skills/import", body.ToString(Formatting.None), (_, error) =>
+                            {
+                                if (!alive) return;
+                                workflowImportInProgress = false;
+                                list.SetEnabled(true);
+                                if (error != null)
+                                {
+                                    if (feedback.panel != null) feedback.text = error;
+                                    else status.text = error;
+                                    return;
+                                }
+                                Refresh();
+                            });
+                        }, review);
+                    }
+                }
+            }
+            void ShowSharedPreview() => ShowPreview(previewList, reviewedWorkflowPack, notice, "Shared Sakura workflow pack");
+            draft.RegisterValueChangedCallback(change =>
+            {
+                workflowPackDraft = change.newValue ?? "";
+                reviewedWorkflowPack = null;
+                notice.text = "";
+                ShowSharedPreview();
+            });
+            void PreviewPack()
+            {
+                try
+                {
+                    reviewedWorkflowPack = SakuraWorkflowPack.Parse(workflowPackDraft);
+                    notice.text = "Open each workflow to review its procedure and import it. Import any required skills first.";
+                }
+                catch (JsonException) { reviewedWorkflowPack = null; notice.text = "Paste valid Sakura workflow pack JSON."; }
+                catch (ArgumentException error) { reviewedWorkflowPack = null; notice.text = error.Message; }
+                ShowSharedPreview();
+            }
+            Button("Preview pack", PreviewPack, packs).name = "agent-workflow-pack-preview";
+            packs.Add(previewList);
+            var bundled = UnityEngine.Resources.Load<UnityEngine.TextAsset>("Sakura/CodexWorkflows");
+            if (bundled != null)
+            {
+                var library = new Foldout { text = "Browse Codex skills", name = "agent-bundled-skills", value = bundledSkillsOpen };
+                content.Add(library);
+                library.PlaceBehind(packs);
+                Text("Review and import built-in development skills. Imported skills use your Agent approval settings.", library, "description");
+                var search = Input("Search Codex skills", bundledSkillQuery, parent: library);
+                var feedback = Text("", library, "description");
+                feedback.enableRichText = false;
+                var results = new VisualElement();
+                library.Add(results);
+                JArray workflows = null;
+                void ShowBundledSkills()
+                {
+                    feedback.text = "";
+                    try
+                    {
+                        workflows ??= SakuraWorkflowPack.Parse(bundled.text);
+                        ShowPreview(results, workflows, feedback, "Bundled Codex skills", bundledSkillQuery.Trim());
+                        if (results.childCount == 0) feedback.text = "No Codex skills match this search.";
+                    }
+                    catch (JsonException) { feedback.text = "The bundled Codex skill library could not be read."; }
+                    catch (ArgumentException error) { feedback.text = error.Message; }
+                }
+                library.RegisterValueChangedCallback(change =>
+                {
+                    if (change.target != library) return;
+                    bundledSkillsOpen = change.newValue;
+                    if (bundledSkillsOpen) ShowBundledSkills();
+                });
+                search.RegisterValueChangedCallback(change =>
+                {
+                    bundledSkillQuery = change.newValue ?? "";
+                    ShowBundledSkills();
+                });
+                if (bundledSkillsOpen) ShowBundledSkills();
+            }
+
+            var agency = UnityEngine.Resources.Load<UnityEngine.TextAsset>("Sakura/AgencyWorkflows");
+            if (agency != null)
+            {
+                var library = new Foldout { text = "Browse Agency Agents workflows", name = "agent-agency-skills", value = agencySkillsOpen };
+                content.Add(library);
+                library.PlaceBehind(packs);
+                Text("Review optional release QA, documentation, and marketing workflows inspired by Agency Agents.", library, "description");
+                var feedback = Text("", library, "description");
+                feedback.enableRichText = false;
+                var results = new VisualElement();
+                library.Add(results);
+                void ShowAgencySkills()
+                {
+                    feedback.text = "";
+                    try
+                    {
+                        ShowPreview(results, SakuraWorkflowPack.Parse(agency.text), feedback, "Agency Agents (adapted for Sakura)");
+                    }
+                    catch (JsonException) { feedback.text = "The bundled Agency Agents workflows could not be read."; }
+                    catch (ArgumentException error) { feedback.text = error.Message; }
+                }
+                library.RegisterValueChangedCallback(change =>
+                {
+                    if (change.target != library) return;
+                    agencySkillsOpen = change.newValue;
+                    if (agencySkillsOpen) ShowAgencySkills();
+                });
+                if (agencySkillsOpen) ShowAgencySkills();
+            }
+            ShowSharedPreview();
+        }
+
         private void BuildSkills()
         {
             var skillStatus = new Label(); skillStatus.style.whiteSpace = WhiteSpace.Normal; content.Add(skillStatus);
-            foreach (var item in state["skills"] as JArray ?? new JArray())
+            var installed = state["skills"] as JArray ?? new JArray();
+            BuildWorkflowPacks(installed);
+            var search = Input("Search installed skills");
+            var installedList = new VisualElement(); content.Add(installedList);
+            var skillCards = new List<(string SearchText, Foldout Card)>();
+            foreach (var item in installed)
             {
                 string name = (string)item["name"];
                 if (!System.Text.RegularExpressions.Regex.IsMatch(name ?? "",@"^[a-z0-9][a-z0-9-]{0,59}$")) continue;
-                var card = new Foldout { text = (string)item["title"] ?? name, value = false }; content.Add(card);
+                var card = new Foldout { text = (string)item["title"] ?? name, value = false }; installedList.Add(card);
+                skillCards.Add(($"{name} {card.text} {(string)item["description"]}", card));
                 Text((string)item["requirements"],card,"description");
                 var instructions = Input("Procedure",(string)item["instructions"] ?? "",true,card);
                 Button("Save procedure",() => Request("/api/agent/skills/" + name,new JObject { ["instructions"] = instructions.value },_ => Refresh(),"PUT"),card);
                 Button("Export .skill bundle",() => Request("/api/agent/skills/" + name + "/export",new JObject(),data => skillStatus.text = "Exported " + ((string)data["file"] ?? name + ".skill") + " to " + ((string)data["folder"] ?? "the skills export folder") + "."),card);
                 Button("Delete skill",() => Confirm("Delete this saved skill?",() => Request("/api/agent/skills/" + name,null,_ => Refresh(),"DELETE"),card),card);
             }
+            var noResults = Text("No installed skills match this search.", installedList, "description");
+            noResults.style.display = skillCards.Count == 0 ? DisplayStyle.Flex : DisplayStyle.None;
+            search.RegisterValueChangedCallback(change =>
+            {
+                bool found = false;
+                foreach (var entry in skillCards)
+                {
+                    bool matches = entry.SearchText.IndexOf(change.newValue.Trim(), StringComparison.OrdinalIgnoreCase) >= 0;
+                    entry.Card.style.display = matches ? DisplayStyle.Flex : DisplayStyle.None;
+                    found |= matches;
+                }
+                noResults.style.display = found ? DisplayStyle.None : DisplayStyle.Flex;
+            });
             var create = new Foldout { text = "Create or import a skill", value = false }; content.Add(create);
             var newName = Input("Skill name",parent:create);
             var procedure = Input("Procedure",multiline:true,parent:create);

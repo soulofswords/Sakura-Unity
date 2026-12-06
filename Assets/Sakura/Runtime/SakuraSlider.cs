@@ -8,16 +8,27 @@ namespace Sakura.Unity
     {
         private VisualElement fillElement;
 
-        public SakuraSlider(float start, float end) : base(start, end) { Initialize(); }
+        public SakuraSlider(float start, float end, bool centeredThumb = false) : base(start, end) { Initialize(centeredThumb); }
         public SakuraSlider(string label, float start, float end) : base(label, start, end) { Initialize(); }
 
-        private void Initialize()
+        public override void SetValueWithoutNotify(float newValue)
+        {
+            base.SetValueWithoutNotify(newValue);
+            UpdateFill();
+        }
+
+        private void Initialize(bool centeredThumb = false)
         {
             AddToClassList("sakura-slider");
             fillElement = new VisualElement { pickingMode = PickingMode.Ignore };
             fillElement.AddToClassList("sakura-slider-fill");
+            if (centeredThumb)
+            {
+                var thumb = new VisualElement { pickingMode = PickingMode.Ignore };
+                thumb.AddToClassList("sakura-slider-thumb");
+                fillElement.Add(thumb);
+            }
             RegisterCallback<AttachToPanelEvent>(_ => AttachFill());
-            RegisterCallback<ChangeEvent<float>>(_ => UpdateFill());
         }
 
         private void AttachFill()

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -13,11 +12,14 @@ namespace Sakura.Unity
             public string Title { get; }
             public string Description { get; }
             public string Panel { get; }
-            public string Target { get; }
+            public string SettingsTab { get; }
 
-            public GuideStep(string title, string description, string panel = null, string target = null)
+            public GuideStep(string key, string title, string description, string panel = null, string settingsTab = "General")
             {
-                Title = title; Description = description; Panel = panel; Target = target;
+                Title = SakuraLocalization.L("guide." + key + ".title", title);
+                Description = SakuraLocalization.L("guide." + key + ".description", description);
+                Panel = panel;
+                SettingsTab = settingsTab;
             }
         }
 
@@ -29,9 +31,9 @@ namespace Sakura.Unity
         }
 
         private readonly SakuraStudio studio;
-        private readonly VisualElement root, card, ring, stepButtons;
-        private readonly Label progressLabel, title, description, hint;
-        private readonly Button back, next;
+        private readonly VisualElement root, card, ring;
+        private readonly Label progressLabel, title, description;
+        private readonly Button skip, back, next;
         private readonly IVisualElementScheduledItem monitor;
         private IReadOnlyList<GuideStep> steps;
         private Progress progress;
@@ -48,17 +50,22 @@ namespace Sakura.Unity
         public static IReadOnlyList<GuideStep> StepsFor(string mode)
         {
             if (mode != "Companion" && mode != "VTuber") return Array.Empty<GuideStep>();
-            var result = new List<GuideStep>
+            var character = new GuideStep("character", "Choose a character", "Select a character in Models. Use Upload VRM, Upload PMX, or Upload Live2D to add your own. Cloud import is available if you want to sign in.", "Character");
+            if (mode == "Companion") return new[]
             {
-                new GuideStep("Welcome to " + (mode == "VTuber" ? "Sakura VTuber" : "Sakura Companion"), mode == "VTuber"
-                    ? "Bring your character to life with camera tracking, expressions and streaming tools."
-                    : "Chat with your character, switch to VTuber tracking, or use Agent mode for tasks."),
-                new GuideStep("Choose your character", "Open Models on the left. Choose a saved PMX, VRM or Live2D model, or import a complete model package. Cloud import asks you to sign in only when you use it.", "Character", "Models")
+                new GuideStep("companion", "Set up Sakura Companion", "Choose a character, connect an AI provider, and try your first chat. You can reopen this guide from Help."),
+                character,
+                new GuideStep("ai", "Connect your AI", "For Local AI, select Find installed local models and choose one, or download a model. For cloud AI, choose your provider and paste its API key. Select Save settings, then Test saved AI connection.", "Settings", "AI & LLM"),
+                new GuideStep("voice", "Try a voice", "Choose a voice and select Preview voice. Turn on the microphone when you want to talk. You can also type in chat.", "Voice & speech"),
+                new GuideStep("chat", "Say hello", "Select Finish, then type Hello in Chat with Sakura and press Enter. In the small window, use the Chat button to open the conversation.")
             };
-            if (mode == "Companion") result.Add(new GuideStep("Choose chat and voice", "Open the speaker icon for Voice & speech. Friend is for conversation; Teacher supports practical work. Choose your AI provider or local model in Settings.", "Voice & speech", "Voice & speech"));
-            result.Add(new GuideStep("Camera is optional", "Open Camera & tracking to choose a webcam or Sakura Mobile. Start tracking when ready, then look straight ahead and calibrate. You can toggle hand tracking separately.", "Camera", "Camera & tracking"));
-            result.Add(new GuideStep("Make it yours", "Use Model Settings to adjust your character and Background for your stage. Streaming & output contains Virtual Camera and Spout. Reopen this guide from Settings → General.", "Settings", "Settings"));
-            return result;
+            return new[]
+            {
+                new GuideStep("vtuber", "Set up Sakura VTuber", "Load a character, set up tracking, and record a short test before streaming. You can reopen this guide from Help."),
+                character,
+                new GuideStep("tracking", "Set up camera tracking", "Choose your camera in Camera & tracking, then select Start tracking. Look straight ahead and select Calibrate. Enable hand tracking if you want it.", "Camera"),
+                new GuideStep("output", "Test before streaming", "Under Output health, select Record 5-second local test. Open the captures folder to check the recording. For OBS, choose Spout 2 or Virtual Camera and add the matching source in OBS.", "Streaming & output")
+            };
         }
 
         public static SakuraSetupGuide Attach(SakuraStudio studio, VisualElement root)
@@ -73,25 +80,22 @@ namespace Sakura.Unity
             this.studio = studio; this.root = root;
             ring = new VisualElement { name = "sakura-setup-focus", pickingMode = PickingMode.Ignore };
             ring.style.position = Position.Absolute; ring.style.display = DisplayStyle.None;
-            Border(ring, new Color(1, .62f, .784f), 3, 12); root.Add(ring);
+            ring.AddToClassList("setup-highlight"); root.Add(ring);
             card = new VisualElement { name = "sakura-setup-guide", userData = this, focusable = true };
-            card.style.position = Position.Absolute; card.style.width = 420; card.style.maxWidth = Length.Percent(95);
-            card.style.paddingTop = card.style.paddingBottom = card.style.paddingLeft = card.style.paddingRight = 22;
-            card.style.display = DisplayStyle.None; card.style.flexShrink = 0;
-            Border(card, new Color(.255f, .294f, .349f), 1, 20); root.Add(card);
+            card.AddToClassList("setup-guide"); card.style.display = DisplayStyle.None; root.Add(card);
             var scroll = new ScrollView(); scroll.style.minHeight = 0; scroll.style.flexShrink = 1; card.Add(scroll);
             var body = scroll.contentContainer;
-            progressLabel = Text("", body, 12); progressLabel.name = "setup-progress";
-            stepButtons = Row(body); stepButtons.style.marginTop = 13; stepButtons.style.marginBottom = 8;
-            title = Text("", body, 22); title.name = "sakura-setup-title"; title.style.marginTop = 12; title.style.marginBottom = 12;
-            description = Text("", body, 15); description.style.marginBottom = 12;
-            hint = Text("", body, 12); hint.style.marginTop = 12; hint.style.marginBottom = 12;
+            progressLabel = Text(body, "setup-progress"); progressLabel.name = "setup-progress";
+            title = Text(body, "setup-heading"); title.name = "sakura-setup-title";
+            description = Text(body, "setup-description");
             var actions = Row(body); actions.style.justifyContent = Justify.SpaceBetween;
-            Button("Skip setup", Finish, actions, "setup-skip");
-            back = Button("Back", () => Go(CurrentStep - 1), actions, "setup-back");
-            next = Button("Next", () => { if (CurrentStep == steps.Count - 1) Finish(); else Go(CurrentStep + 1); }, actions, "setup-next");
+            skip = Button(Finish, actions, "setup-skip");
+            back = Button(() => Go(CurrentStep - 1), actions, "setup-back");
+            next = Button(() => { if (CurrentStep == steps.Count - 1) Finish(); else Go(CurrentStep + 1); }, actions, "setup-next");
+            next.AddToClassList("setup-primary");
             card.RegisterCallback<KeyDownEvent>(evt => { if (evt.keyCode == KeyCode.Escape) { Finish(); evt.StopPropagation(); } });
             studio.PanelsHidden += Close;
+            SakuraLocalization.LanguageChanged += RefreshLanguage;
             card.RegisterCallback<DetachFromPanelEvent>(_ => Dispose());
             monitor = card.schedule.Execute(Tick).Every(100);
             Tick();
@@ -139,7 +143,7 @@ namespace Sakura.Unity
                 if (steps.Count > 0 && !progress.seen && !progress.done) { progress.seen = true; Save(); Present(); }
             }
             if (!IsOpen) return;
-            ApplyTheme(); Layout();
+            Layout();
         }
 
         private void Go(int index)
@@ -151,22 +155,27 @@ namespace Sakura.Unity
         private void Present()
         {
             target = null; ring.style.display = DisplayStyle.None;
+            UpdateCopy();
+            card.style.display = DisplayStyle.Flex;
+            card.BringToFront(); next.Focus(); Layout();
+        }
+
+        private void RefreshLanguage(string _)
+        {
+            if (mode == null) return;
+            steps = StepsFor(mode);
+            if (IsOpen) UpdateCopy();
+        }
+
+        private void UpdateCopy()
+        {
             var step = steps[CurrentStep];
             title.text = step.Title; description.text = step.Description;
-            progressLabel.text = "Quick setup · " + (CurrentStep + 1) + " of " + steps.Count;
-            back.SetEnabled(CurrentStep > 0); next.text = CurrentStep == steps.Count - 1 ? "Finish" : "Next";
-            hint.text = "Next opens the matching panel automatically. The guide stays open while you try the controls.";
-            stepButtons.Clear();
-            for (int index = 0; index < steps.Count; index++)
-            {
-                int destination = index;
-                var button = Button((index + 1).ToString(), () => Go(destination), stepButtons, "setup-step-" + index);
-                button.style.flexGrow = 1; button.style.minHeight = 32; button.style.paddingLeft = button.style.paddingRight = 0;
-                button.tooltip = steps[index].Title;
-                button.EnableInClassList("setup-current", index == CurrentStep);
-            }
-            card.style.display = DisplayStyle.Flex;
-            card.BringToFront(); next.Focus(); ApplyTheme(); Layout();
+            progressLabel.text = string.Format(SakuraLocalization.L("guide.progress", "Setup guide · {0} of {1}"), CurrentStep + 1, steps.Count);
+            skip.text = SakuraLocalization.L("guide.skip", "Skip for now");
+            back.text = SakuraLocalization.L("guide.back", "Back");
+            back.SetEnabled(CurrentStep > 0);
+            next.text = CurrentStep == steps.Count - 1 ? SakuraLocalization.L("guide.finish", "Finish") : SakuraLocalization.L("guide.next", "Next");
         }
 
         private void ShowStep()
@@ -175,10 +184,9 @@ namespace Sakura.Unity
             var step = steps[CurrentStep];
             if (step.Panel == null) return;
             if (studio.ControlsHidden) studio.ToggleChrome();
-            studio.ShowPanel(step.Panel);
-            target = root.Q("companion-dock")?.Query<Button>(className: "dock-button").ToList().FirstOrDefault(button => button.tooltip == step.Target);
+            studio.OpenGuidePanel(step.Panel, step.SettingsTab);
+            target = studio.GuideDockButton(step.Panel);
             if (target != null) target.GetFirstAncestorOfType<ScrollView>()?.ScrollTo(target);
-            hint.text = "Try the highlighted controls, then choose Next.";
             card.BringToFront(); Layout();
         }
 
@@ -187,7 +195,8 @@ namespace Sakura.Unity
             float width = root.layout.width, height = root.layout.height;
             if (width < 1 || height < 1) return;
             card.style.maxHeight = Mathf.Max(140, height - 28);
-            float cardWidth = Mathf.Min(420, width * .95f), cardHeight = card.layout.height;
+            float cardWidth = Mathf.Min(384, Mathf.Max(1, width - 28)), cardHeight = card.layout.height;
+            card.style.width = cardWidth;
             if (float.IsNaN(cardHeight) || cardHeight < 1) cardHeight = 380;
             float left = (width - cardWidth) / 2, top = (height - cardHeight) / 2;
             if (target != null && target.panel != null && target.resolvedStyle.display != DisplayStyle.None)
@@ -206,28 +215,16 @@ namespace Sakura.Unity
             card.style.top = Mathf.Clamp(top, 14, Mathf.Max(14, height - cardHeight - 14));
         }
 
-        private void ApplyTheme()
-        {
-            bool light = root.ClassListContains("light");
-            Color accent = light ? new Color(.631f, .204f, .392f) : new Color(1, .62f, .784f);
-            Color ink = light ? new Color(.286f, .204f, .263f) : new Color(1, .941f, .973f);
-            card.style.backgroundColor = light ? new Color(1, .98f, .988f) : new Color(.145f, .106f, .176f);
-            card.style.color = ink;
-            ring.style.borderTopColor = ring.style.borderBottomColor = ring.style.borderLeftColor = ring.style.borderRightColor = accent;
-            next.style.backgroundColor = accent; next.style.color = light ? Color.white : new Color(.145f, .106f, .176f);
-            foreach (var button in stepButtons.Query<Button>().ToList())
-                if (button.ClassListContains("setup-current")) { button.style.backgroundColor = accent; button.style.color = next.style.color; }
-        }
-
         private void Dispose()
         {
             if (disposed) return;
-            disposed = true; studio.PanelsHidden -= Close; monitor?.Pause(); ring.RemoveFromHierarchy();
+            disposed = true; studio.PanelsHidden -= Close; SakuraLocalization.LanguageChanged -= RefreshLanguage;
+            monitor?.Pause(); ring.RemoveFromHierarchy();
         }
 
-        private static Label Text(string value, VisualElement parent, int size)
+        private static Label Text(VisualElement parent, string className)
         {
-            var label = new Label(value); label.style.fontSize = size; label.style.whiteSpace = WhiteSpace.Normal; parent.Add(label); return label;
+            var label = new Label(); label.AddToClassList(className); parent.Add(label); return label;
         }
 
         private static VisualElement Row(VisualElement parent)
@@ -235,18 +232,12 @@ namespace Sakura.Unity
             var row = new VisualElement(); row.style.flexDirection = FlexDirection.Row; row.style.flexWrap = Wrap.Wrap; parent.Add(row); return row;
         }
 
-        private static Button Button(string title, Action action, VisualElement parent, string name)
+        private static Button Button(Action action, VisualElement parent, string name)
         {
-            var button = new Button(action) { text = title, name = name };
+            var button = new Button(action) { name = name };
             button.style.minHeight = 44; button.style.marginRight = 6; button.style.marginBottom = 4;
             button.style.paddingLeft = button.style.paddingRight = 12; parent.Add(button); return button;
         }
 
-        private static void Border(VisualElement element, Color color, float width, float radius)
-        {
-            element.style.borderTopWidth = element.style.borderBottomWidth = element.style.borderLeftWidth = element.style.borderRightWidth = width;
-            element.style.borderTopColor = element.style.borderBottomColor = element.style.borderLeftColor = element.style.borderRightColor = color;
-            element.style.borderTopLeftRadius = element.style.borderTopRightRadius = element.style.borderBottomLeftRadius = element.style.borderBottomRightRadius = radius;
-        }
     }
 }

@@ -76,6 +76,7 @@ namespace Sakura.Unity
         public void DisableRoom() { Stop(); RoomEnabled = false; roomItem = null; if (simple != null) Destroy(simple); simple = null; }
         public void Stop()
         {
+            SakuraHandRaising.Cancel(avatar);
             Restore(); action = null; looping = false; route.Clear();
             if (idle != null) idle.MotionOwned = false;
             if (avatar != null) { avatar.transform.position = home; avatar.transform.rotation = homeRotation; }
@@ -120,7 +121,7 @@ namespace Sakura.Unity
         public bool Gesture(string name)
         {
             if (!Gestures.Contains(name) || TrackingOwnsMotion || !Bind()) return false;
-            if (name == "greeting_wave" && SakuraHandRaising.Play(avatar, this)) return true;
+            if (name == "greeting_wave") return SakuraHandRaising.Play(avatar, this);
             Stop(); Begin(name); duration = 0; looping = new[] { "groove", "step", "wave", "twist", "disco", "march", "hands_both", "hand_left", "hand_right" }.Contains(name); return true;
         }
         public void ReactToTouch(bool head)
@@ -131,6 +132,7 @@ namespace Sakura.Unity
         }
         void Begin(string next)
         {
+            SakuraHandRaising.Cancel(avatar);
             Restore();
             if (idle != null) { idle.enabled = false; idle.enabled = true; idle.MotionOwned = true; }
             foreach (var bone in bones.Values.Distinct()) rest[bone] = bone.localRotation;
@@ -236,7 +238,14 @@ namespace Sakura.Unity
                 else DanceStep(after);
             }
             if (Gestures.Contains(action)) ClearArms();
-            if (!looping && after > (duration > 0 ? .6f : 3)) { location = action; Restore(); if (avatar != null) { avatar.transform.position = start; avatar.transform.rotation = startRotation; } action = null; if (idle != null) idle.MotionOwned = false; }
+            if (!looping && after > (duration > 0 ? .6f : 3))
+            {
+                location = action;
+                Restore();
+                if (duration <= 0) { avatar.transform.position = start; avatar.transform.rotation = startRotation; }
+                action = null;
+                if (idle != null) idle.MotionOwned = false;
+            }
         }
         // Ported from the web app's model-dance.js. The old Unity version only
         // lifted one arm; the reference routine also moves the root, chest,

@@ -1,0 +1,210 @@
+{
+  "version": 1,
+  "workflows": [
+    {
+      "name": "brainstorming",
+      "description": "Compare approaches and agree on the expected outcome.",
+      "instructions": "Inspect the current project. Identify decisions that materially affect the outcome and ask about unresolved choices. Compare a few practical approaches. State the recommended design, success criteria and tradeoffs before implementation."
+    },
+    {
+      "name": "diagnosing-superpowers",
+      "description": "Diagnose why an agent session went off track.",
+      "instructions": "Use only user-provided or accessible session evidence. Reconstruct the task, decisions and observable failures. Distinguish instruction, tool and execution problems. Draft a reproducible report without private transcript details."
+    },
+    {
+      "name": "dispatching-parallel-agents",
+      "description": "Identify independent work that can proceed concurrently.",
+      "instructions": "Split work only where inputs and outputs are independent. Define ownership and acceptance checks. Use delegation when available and authorized. Integrate results and verify the combined outcome."
+    },
+    {
+      "name": "executing-plans",
+      "description": "Execute an agreed implementation plan.",
+      "instructions": "Read the plan and owning files. Work through the steps in order, verify each milestone and note departures from the plan. Escalate only genuine blockers or material scope changes."
+    },
+    {
+      "name": "finishing-a-development-branch",
+      "description": "Verify and prepare a completed branch for integration.",
+      "instructions": "Inspect branch and working tree state, run relevant checks and summarize the diff. Follow existing authorization for commits, merges and pushes. Keep unrelated work and local changes intact."
+    },
+    {
+      "name": "ponytail",
+      "description": "Make the smallest maintainable change that solves the task.",
+      "instructions": "Trace the owning code and callers. Prefer existing components and standard library tools. Remove needless scope, abstraction and dependencies. Keep error handling and check the risky cases."
+    },
+    {
+      "name": "ponytail-audit",
+      "description": "Audit a repository for correctness, reliability and avoidable complexity.",
+      "instructions": "Read entry points, tests and high-risk state changes. Rank concrete bugs, slow paths and unnecessary complexity by impact. Include file evidence and likely fixes. Leave changes to a separate implementation task."
+    },
+    {
+      "name": "ponytail-debt",
+      "description": "Find explicitly deferred work.",
+      "instructions": "Search for shortcut and ponytail comments. List the file, deferred behavior, and what would justify revisiting it. Group duplicates and separate deliberate shortcuts from defects."
+    },
+    {
+      "name": "ponytail-gain",
+      "description": "Report measured simplification results.",
+      "instructions": "Compare available before-and-after measurements for code size, runtime or cost. State the source, method and limits. Report missing measurements explicitly."
+    },
+    {
+      "name": "ponytail-help",
+      "description": "Explain the available ponytail workflows.",
+      "instructions": "Summarize what the available ponytail skills do and when to use each. Use the current Sakura skills library as the source of availability."
+    },
+    {
+      "name": "ponytail-review",
+      "description": "Review changed code and its connected behavior.",
+      "instructions": "Read the diff, callers and tests. Report concrete regressions, error handling gaps, performance issues and unnecessary complexity. Include locations, impact and the smallest useful fix."
+    },
+    {
+      "name": "receiving-code-review",
+      "description": "Verify and apply actionable review feedback.",
+      "instructions": "Treat feedback as a claim to verify against code and requirements. Resolve comments in dependency order. Explain disagreements with evidence and run targeted checks for accepted changes."
+    },
+    {
+      "name": "requesting-code-review",
+      "description": "Prepare a change for an independent review.",
+      "instructions": "Summarize the intent and verified behavior. Provide the exact diff scope, tests and remaining uncertainty. Ask the reviewer to prioritize user-visible defects and regressions."
+    },
+    {
+      "name": "reverse-engineer-anything",
+      "description": "Explain behavior of an authorized artifact using observation.",
+      "instructions": "Use user-authorized artifacts and ordinary observable behavior. Compare versions, inputs, outputs and public interfaces. Document findings and confidence. Keep work to compatibility and diagnostics."
+    },
+    {
+      "name": "subagent-driven-development",
+      "description": "Keep independent implementation tasks reviewable.",
+      "instructions": "If delegation is available and authorized, assign each worker a bounded deliverable, file ownership and acceptance checks. Review requirement fit and quality before integration."
+    },
+    {
+      "name": "systematic-debugging",
+      "description": "Trace a failure to its root cause before fixing it.",
+      "instructions": "Reproduce the failure. Read the exact error and trace values across boundaries. Compare a working case. Test one hypothesis at a time and rerun the original scenario after the smallest fix."
+    },
+    {
+      "name": "test-driven-development",
+      "description": "Use a failing check to drive a behavior change.",
+      "instructions": "Write the smallest behavior check that fails for the expected reason. Implement only what makes it pass. Rerun nearby checks and simplify the code while keeping coverage."
+    },
+    {
+      "name": "using-git-worktrees",
+      "description": "Isolate work in a Git worktree when needed.",
+      "instructions": "Inspect current branch and changes. Use an existing worktree when appropriate or create one on a task branch. Validate its baseline and preserve uncommitted user work."
+    },
+    {
+      "name": "using-superpowers",
+      "description": "Select relevant workflows for the current task.",
+      "instructions": "Identify which available Sakura skills help with the user’s task. Apply their relevant steps. Use available tools and respect user scope and approvals."
+    },
+    {
+      "name": "verification-before-completion",
+      "description": "Ground completion claims in fresh test results.",
+      "instructions": "Run the checks that directly cover the requested behavior. Read the output and exit status. Report what passed, what failed and which behaviors were not exercised."
+    },
+    {
+      "name": "writing-plans",
+      "description": "Write a practical implementation and verification plan.",
+      "instructions": "Break the work into small steps with owning files, dependencies and what success looks like. Include the exact checks when known. Flag any decision that changes scope."
+    },
+    {
+      "name": "writing-skills",
+      "description": "Draft reusable Sakura skill instructions.",
+      "instructions": "Write a lowercase hyphenated name, short description and self-contained procedure. Name prerequisites and verification steps. Preview the draft before import and check it on a representative task."
+    },
+    {
+      "name": "bug-hunter",
+      "description": "Conduct an evidence-based defensive code review.",
+      "instructions": "Start with recent changes and the user flows most likely to regress. Read the source, callers and tests. For each suspected defect, identify the trigger and expected behavior, then check for existing guards or tests that could disprove it. Rank confirmed findings by user impact. When asked to fix them, make a small defensive patch and rerun the original check plus relevant nearby tests. Keep security work to source review and remediation."
+    },
+    {
+      "name": "understand",
+      "description": "Map a codebase’s architecture.",
+      "instructions": "Locate entry points, major modules, data flows and tests. Present their relationships with concrete file pointers. Mark conclusions inferred from indirect evidence."
+    },
+    {
+      "name": "understand-chat",
+      "description": "Answer questions about a codebase.",
+      "instructions": "Follow relevant definitions and call sites. Explain how the behavior works, what controls it and where it is tested. Cite the files supporting the answer."
+    },
+    {
+      "name": "understand-dashboard",
+      "description": "Summarize a codebase in an architecture overview.",
+      "instructions": "Collect modules, dependencies and key flows from source. Present a readable component map or dashboard using available local outputs. Verify the labels and links."
+    },
+    {
+      "name": "understand-diff",
+      "description": "Explain what a diff changes and what it affects.",
+      "instructions": "Inspect the requested diff, direct callers and tests. List affected components, behavior and compatibility consequences. Identify gaps that need targeted verification."
+    },
+    {
+      "name": "understand-domain",
+      "description": "Document the project’s business concepts and workflows.",
+      "instructions": "Identify core entities, their relationships and lifecycle rules. Trace representative user workflows to the implementing code. Record the terminology the codebase uses."
+    },
+    {
+      "name": "understand-explain",
+      "description": "Walk through one feature, module or function.",
+      "instructions": "Start with its callers and observable behavior, then trace inputs, key decisions and outputs. Include failure cases and references to source and tests."
+    },
+    {
+      "name": "understand-figma",
+      "description": "Summarize an accessible design file for implementation.",
+      "instructions": "Use design evidence the user has provided or authorized. Describe components, layouts, states and tokens. Flag missing dimensions and interactions without inventing details."
+    },
+    {
+      "name": "understand-knowledge",
+      "description": "Build a linked guide from local repository evidence.",
+      "instructions": "Organize source findings as short pages or sections with links to the relevant modules and neighboring topics. Keep claims traceable and label areas with incomplete evidence."
+    },
+    {
+      "name": "understand-onboard",
+      "description": "Create a codebase onboarding walkthrough.",
+      "instructions": "Explain setup, common commands, main entry points and a representative change path. Verify commands against project files and identify required local dependencies."
+    },
+    {
+      "name": "commit-security-scan",
+      "description": "Review a commit for defensive security regressions.",
+      "instructions": "Read the diff and affected trust boundaries. Check authorization, validation, information exposure and error handling. Document each concrete finding and its remediation. Use safe application tests."
+    },
+    {
+      "name": "doc-lookup",
+      "description": "Confirm technical details against original documentation.",
+      "instructions": "Identify the package and version from project files. Consult official documentation or the owning source. Cite and apply the API contract that matches the installed version."
+    },
+    {
+      "name": "fixer",
+      "description": "Fix a confirmed defect with a minimal patch.",
+      "instructions": "Read the finding, source and callers. Correct the root cause, preserve the supported contract and run a focused regression check. Report changed files and verified behavior."
+    },
+    {
+      "name": "hunter",
+      "description": "Trace suspected defects through source and callers.",
+      "instructions": "Inspect risky inputs, state transitions and error paths. Record reachable behavior, affected code and evidence. Keep security analysis defensive and avoid exploit development."
+    },
+    {
+      "name": "recon",
+      "description": "Map a repository’s runtime and state boundaries.",
+      "instructions": "Identify entry points, trust boundaries, persisted state and external effects from the repository. Document how they connect and where evidence is incomplete."
+    },
+    {
+      "name": "referee",
+      "description": "Independently resolve contradictory code review findings.",
+      "instructions": "Read the competing claims, owning source and relevant test output. Decide which behavior is supported and explain the evidence, impact and remaining uncertainty."
+    },
+    {
+      "name": "security-review",
+      "description": "Review an application’s defensive controls.",
+      "instructions": "Map protected data and trust boundaries. Inspect authentication, permissions, validation and logging in source. Rank findings by impact and list remediation with safe regression checks."
+    },
+    {
+      "name": "skeptic",
+      "description": "Challenge candidate review findings with evidence.",
+      "instructions": "Look for omitted guards, alternate call paths and contradictory tests. Label claims as supported, unresolved or contradicted. Explain which evidence changes the conclusion."
+    },
+    {
+      "name": "threat-model-generation",
+      "description": "Document threats and defensive controls for an application.",
+      "instructions": "Map assets, actors, dependencies and trust boundaries. Describe plausible failure classes at a high level. Identify existing controls, gaps and verification priorities."
+    }
+  ]
+}

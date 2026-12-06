@@ -15,13 +15,14 @@ namespace Sakura.Unity
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Install()
         {
-            if (Environment.GetCommandLineArgs().Contains("--sakura-verify")) new GameObject("Owned preview verification").AddComponent<SakuraPlayerVerification>();
+            if (Environment.GetCommandLineArgs().Any(arg => arg is "--sakura-verify" or "--sakura-verify-avatar-speech"))
+                new GameObject("Owned preview verification").AddComponent<SakuraPlayerVerification>();
             else if (Environment.GetCommandLineArgs().Contains("--sakura-frame-sample"))
                 new GameObject("Frame timing sampler").AddComponent<SakuraPlayerVerification>();
         }
         IEnumerator Start()
         {
-            string folder = @"C:\AI\Unity-Verification";
+            string folder = Environment.GetEnvironmentVariable("SAKURA_VERIFY_OUTPUT") ?? @"G:\AI assistant sakura\Unity-Verification";
             Directory.CreateDirectory(folder);
             if (Environment.GetCommandLineArgs().Contains("--sakura-frame-sample"))
             {
@@ -57,6 +58,47 @@ namespace Sakura.Unity
             while ((studio = FindFirstObjectByType<SakuraStudio>()) == null && Time.realtimeSinceStartup < deadline) yield return null;
             yield return null;
             if (studio == null) { report["error"] = "Studio did not start."; Finish(report, folder); yield break; }
+            if (Environment.GetCommandLineArgs().Contains("--sakura-verify-avatar-speech"))
+            {
+                var speechBackend = studio.GetComponent<SakuraBackend>();
+                var speechViewport = studio.GetComponent<SakuraAvatarViewport>();
+                deadline = Time.realtimeSinceStartup + 90;
+                while ((!speechBackend.Connected || !speechViewport.HasAvatar || speechViewport.Loading)
+                    && Time.realtimeSinceStartup < deadline) yield return null;
+                if (!speechBackend.Connected || !speechViewport.HasAvatar) report["error"] = "Backend or startup avatar is unavailable.";
+                else
+                {
+                    var original = speechViewport.LoadedModelPath;
+                    report["initialAvatar"] = new JObject();
+                    yield return VerifyAvatarSpeech(studio, (JObject)report["initialAvatar"]);
+                    var fixtures = new[]
+                    {
+                        (format: "VRM", path: "vrm/ArisuMaid.vrm", key: "vrmAvatar"),
+                        (format: "Live2D", path: "live2d/Amika/AmikaV4.model3.json", key: "live2dAvatar")
+                    };
+                    foreach (var fixture in fixtures)
+                    {
+                        if (speechViewport.LoadedFormat == fixture.format ||
+                            !File.Exists(Path.Combine(speechBackend.SourceFolder, "models", fixture.path))) continue;
+                        var load = speechViewport.LoadModel(speechBackend.SourceFolder, fixture.path);
+                        while (!load.IsCompleted) yield return null;
+                        if (speechViewport.LoadedFormat == fixture.format)
+                        {
+                            var sample = new JObject();
+                            report[fixture.key] = sample;
+                            yield return VerifyAvatarSpeech(studio, sample);
+                        }
+                        else report[fixture.key + "Error"] = speechViewport.LastImportError;
+                    }
+                    if (speechViewport.LoadedModelPath != original)
+                    {
+                        var restore = speechViewport.LoadModel(speechBackend.SourceFolder, original);
+                        while (!restore.IsCompleted) yield return null;
+                    }
+                }
+                File.WriteAllText(Path.Combine(folder, "avatar-speech-player.json"), report.ToString());
+                yield break;
+            }
             Screen.SetResolution(1440, 900, FullScreenMode.Windowed);
             yield return new WaitForSecondsRealtime(0.4f);
             report["splashPresent"] = studio.GetComponent<UIDocument>().rootVisualElement.Q("startup-splash") != null;
@@ -182,9 +224,16 @@ namespace Sakura.Unity
             if (!SakuraInstances.IsVtuber && Environment.GetCommandLineArgs().Contains("--sakura-verify-voice"))
                 yield return VerifyVoice(backend, studio.GetComponent<SakuraVoice>(), report);
             Finish(report, folder);
-            if (!Environment.GetCommandLineArgs().Contains("--sakura-verify-hold")) Application.Quit();
         }
-        static IEnumerator VerifyVoice(SakuraBackend backend, SakuraVoice voice, JObject report)
+        static IEnumerator VerifyAvatarSpeech(SakuraStudio studio, JObject report)
+        {
+            var viewport = studio.GetComponent<SakuraAvatarViewport>();
+            report["format"] = viewport.LoadedFormat;
+            report["automaticGender"] = viewport.ImportedVoiceGender;
+            yield return VerifyVoice(studio.GetComponent<SakuraBackend>(), studio.GetComponent<SakuraVoice>(), report, expressive: true);
+        }
+
+        static IEnumerator VerifyVoice(SakuraBackend backend, SakuraVoice voice, JObject report, bool expressive = false)
         {
             string response = null, failure = null; bool done = false;
             backend.Api("/api/unity/start-services", "{}", (json, error) => { failure = error; done = true; });
@@ -192,23 +241,49 @@ namespace Sakura.Unity
             while (!done && Time.realtimeSinceStartup < deadline) yield return null;
             if (!done || failure != null) { report["voiceError"] = failure ?? "Voice services timed out."; yield break; }
             done = false;
-            backend.Api("/api/tts/speak", "{\"text\":\"Sakura voice playback check.\"}", (json, error) => { response = json; failure = error; done = true; });
+            var request = new JObject { ["text"] = expressive ? "That's great! Ready to go? Let's do it." : "Sakura voice playback check." };
+            if (expressive) request["emotion"] = "casual_happy";
+            backend.Api("/api/tts/speak", request.ToString(), (json, error) => { response = json; failure = error; done = true; });
             deadline = Time.realtimeSinceStartup + 120;
             while (!done && Time.realtimeSinceStartup < deadline) yield return null;
             if (!done || failure != null) { report["voiceError"] = failure ?? "TTS timed out."; yield break; }
             string audio = null;
-            try { audio = JObject.Parse(response).Value<string>("audio"); }
+            string mood = null;
+            try
+            {
+                var speech = JObject.Parse(response);
+                audio = speech.Value<string>("audio");
+                if (speech["performance"] is JObject performance)
+                {
+                    mood = performance.Value<string>("emotion");
+                    report["speechPerformance"] = performance;
+                }
+            }
             catch (Exception) { failure = "TTS response was not JSON."; }
             if (!SakuraBackend.ValidAudioPath(audio)) { report["voiceError"] = failure ?? "TTS returned no local audio."; yield break; }
             report["ttsGeneratedAudio"] = true;
-            voice.PlayCohost(audio);
+            if (expressive) voice.PlayReply(audio, mood); else voice.PlayCohost(audio);
             deadline = Time.realtimeSinceStartup + 15;
             while (!voice.Speaking && Time.realtimeSinceStartup < deadline) yield return null;
             report["voicePlaybackStarted"] = voice.Speaking;
             report["voiceListenerActive"] = FindObjectsByType<AudioListener>(FindObjectsSortMode.None).Any(item => item.isActiveAndEnabled);
             if (!voice.Speaking) { report["voiceError"] = voice.Status; yield break; }
             report["voiceClipSeconds"] = voice.SpeechSource.clip.length;
-            while (voice.Speaking && Time.realtimeSinceStartup < deadline) yield return null;
+            var lips = voice.GetComponent<SakuraLipSync>();
+            var viewport = voice.GetComponent<SakuraAvatarViewport>();
+            var rig = viewport?.AvatarRoot?.GetComponent<SakuraLipSyncRig>();
+            var expressions = viewport?.Expressions;
+            float peak = 0; bool applied = false, moodApplied = false;
+            while (voice.Speaking && Time.realtimeSinceStartup < deadline)
+            {
+                yield return new WaitForEndOfFrame();
+                peak = Mathf.Max(peak, lips != null ? lips.Level : 0);
+                applied |= rig != null && rig.AppliedForVerification;
+                moodApplied |= expressions != null && expressions.ReplyExpressionApplied;
+            }
+            report["lipEnvelopePeak"] = peak;
+            report["speechMouthApplied"] = applied;
+            if (expressive) report["speechExpressionApplied"] = moodApplied;
         }
         static IEnumerator Shot(string folder, string name)
         {
@@ -218,8 +293,25 @@ namespace Sakura.Unity
         }
         static void Finish(JObject report, string folder)
         {
+            var failures = new JArray();
+            void Require(bool passed, string name) { if (!passed) failures.Add(name); }
+            Require(report.Value<bool>("connected"), "desktop backend connection");
+            Require(report.Value<int>("vrmVisiblePixels") > 0, "visible VRM pixels");
+            Require(report.Value<bool>("microphoneOff"), "microphone starts disabled");
+            if (SakuraInstances.IsVtuber)
+                Require(report.Value<bool>("standaloneModeIsolated"), "standalone VTuber stays in VTuber mode");
+            else
+            {
+                Require(report.Value<bool>("transparentRestored"), "Companion transparency restores");
+                Require(report.Value<bool>("compactGeometryRestored"), "Companion compact dimensions restore");
+            }
+            report["failedChecks"] = failures;
+            report["passed"] = failures.Count == 0;
             string file = Path.Combine(folder, "built-" + report.Value<string>("edition") + "-" + SakuraInstances.Index + ".json");
             File.WriteAllText(file, report.ToString()); Debug.Log("Owned player verification written to " + file);
+            var arguments = Environment.GetCommandLineArgs();
+            if (!arguments.Contains("--sakura-verify-hold"))
+                Application.Quit(arguments.Contains("--sakura-verify-strict") && failures.Count > 0 ? 1 : 0);
         }
     }
 }

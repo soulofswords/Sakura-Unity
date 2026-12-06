@@ -20,6 +20,7 @@ namespace Sakura.Unity
         readonly DropdownField source;
         readonly TextField converterPath, outputName;
         readonly ProgressBar progress;
+        readonly Toggle appearanceOnly;
         readonly Label status;
         readonly Button inspect;
         Process process;
@@ -50,7 +51,9 @@ namespace Sakura.Unity
             converterPath = new TextField("Model-To-PMX folder") { value = PlayerPrefs.GetString("sakura-converter-path", "") };
             converterPath.textEdition.placeholder = "Folder containing convert/ and formats/";
             card.Add(converterPath);
-            AddLabel(card, "Conversion runs the separately installed Model-To-PMX tool (pinned commit 5b00e66ac5585e0c6402ea30ccab5c05fad6db2e) as an external process. It is best-effort: humanoid bones, morphs, materials, textures, scale and axes may need review. Spring bones, rigid bodies, toon/sphere and MToon settings are not 1:1. Output goes to models/converted/; the source model is never overwritten.", "description");
+            appearanceOnly = new Toggle("Appearance only") { value = false };
+            card.Add(appearanceOnly);
+            AddLabel(card, "By default Sakura converts bones, skin weights, mesh, and textures. Appearance only keeps the look and creates a neutral rig. Review physics, deformations, toon shading, and scale in the target format.", "description");
             progress = new ProgressBar { title = "Conversion", lowValue = 0, highValue = 100, value = 0 }; card.Add(progress);
             status = AddLabel(card, candidates.Length == 0 ? "Import a local PMX or VRM model to begin." : "Ready. No files will be changed until you start conversion.", "description");
             var actions = new VisualElement(); actions.AddToClassList("row"); card.Add(actions);
@@ -89,17 +92,24 @@ namespace Sakura.Unity
                 string python = SakuraBackend.PythonExecutable(backend.SourceFolder);
                 if (!Directory.Exists(converter)) throw new DirectoryNotFoundException("Select the separately installed Model-To-PMX folder.");
                 string modelRoot = Path.GetFullPath(Path.Combine(backend.SourceFolder, "models"));
-                string model = SakuraAvatarViewport.ResolveCharacterPath(backend.SourceFolder, candidates[source.index].path);
-                if (!File.Exists(model) || !model.StartsWith(modelRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("The selected model is outside Sakura's local models folder.");
-                string script = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Tools", "vrm_pmx_convert.py"));
+                string catalogPath = candidates[source.index].path;
+                string model = SakuraAvatarViewport.ResolveCharacterPath(backend.SourceFolder, catalogPath);
+                bool linkedPmx = catalogPath.StartsWith("@linked-pmx/", StringComparison.Ordinal);
+                if (!File.Exists(model) || (!linkedPmx && !model.StartsWith(modelRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidOperationException("Choose a model from Sakura's local or linked library.");
+                string tools = Application.platform == RuntimePlatform.OSXPlayer
+                    ? Path.Combine(Application.dataPath, "Resources", "Tools")
+                    : Path.Combine(Application.dataPath, "..", "Tools");
+                string script = Path.GetFullPath(Path.Combine(tools, "vrm_pmx_convert.py"));
                 if (!File.Exists(script)) throw new FileNotFoundException("The converter bridge is missing from the Sakura source folder.");
                 string name = (outputName.value ?? "").Trim();
                 if (name.Length == 0 || name.Length > 80 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.Contains(".."))
                     throw new InvalidOperationException("Enter a safe output name (up to 80 characters). Existing outputs are never overwritten.");
                 PlayerPrefs.SetString("sakura-converter-path", converter); PlayerPrefs.Save();
+                bool appearance = appearanceOnly.value;
                 string args = "-u " + Quote(script) + " --input " + Quote(model) + " --model-root " + Quote(backend.SourceFolder) + " --output-name " + Quote(name)
-                    + " --converter-root " + Quote(converter) + " --python " + Quote(python) + " --job-id " + Quote(Guid.NewGuid().ToString());
+                    + " --converter-root " + Quote(converter) + " --python " + Quote(python) + " --job-id " + Quote(Guid.NewGuid().ToString())
+                    + (appearance ? " --appearance-only" : "");
                 var info = new ProcessStartInfo(python, args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = converter, StandardOutputEncoding = System.Text.Encoding.UTF8, StandardErrorEncoding = System.Text.Encoding.UTF8 };
                 info.EnvironmentVariables["PYTHONUTF8"] = "1";
                 process = new Process { StartInfo = info, EnableRaisingEvents = true };
@@ -121,7 +131,8 @@ namespace Sakura.Unity
                     if (exitCode == 0)
                     {
                         progress.value = 100;
-                        status.text = "Conversion complete. Bone mapping and textures are best-effort. VRM springs and PMX rigid-body physics require inspection in the converted model.";
+                        status.text = appearance ? "Appearance-only conversion complete. Review textures, materials, and visual morphs."
+                            : "Rigged conversion complete. Review skin deformation, bones, and textures.";
                         if (!string.IsNullOrEmpty(resultPath)) inspect.style.display = DisplayStyle.Flex;
                         refreshCatalog?.Invoke();
                     }

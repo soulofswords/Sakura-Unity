@@ -129,7 +129,12 @@ namespace Sakura.Unity
                         if (error != null || Mode != "Companion" || generation != chatGeneration || !current()) return;
                         var voice = GetComponent<SakuraVoice>();
                         if (Busy || voice != null && (voice.SpeechInputBusy || voice.Speaking || voice.InputLevel > .008f)) return;
-                        try { string audio = JObject.Parse(json).Value<string>("audio"); if (ValidAudioPath(audio)) AudioReplyReceived?.Invoke(audio); }
+                        try
+                        {
+                            var speech = JObject.Parse(json);
+                            string audio = speech.Value<string>("audio");
+                            if (ValidAudioPath(audio)) PublishSpokenReply(audio, reply, speech);
+                        }
                         catch (JsonException) { }
                     });
                 }
@@ -182,6 +187,8 @@ namespace Sakura.Unity
             catch (FormatException) { return false; }
         }
         public static bool FreshFrame(float now, float captured) => now >= captured && now - captured < 2.5f;
+        public bool HasFreshFrame => ScreenEnabled && frames.Any(frame => FreshFrame(Time.unscaledTime, frame.Time));
+        public bool IsStarting => starting;
         public static bool CaptureReady(bool enabled, bool starting, bool leaseReady, bool inFlight) => !inFlight && (enabled || starting && leaseReady);
 
         public void SetScreen(bool enabled)
@@ -446,11 +453,122 @@ namespace Sakura.Unity
 #endif
         }
         private void RemoveVramWarning() { vramOverlay?.RemoveFromHierarchy(); vramOverlay = null; vramWarning = null; }
+        private bool translating, translationReady, translationInFlight;
+        private int translationRevision;
+        private float nextTranslation;
+        private string translationText = "";
+        private string translationStatus = "Translation off";
+        private event Action TranslationChanged;
+
+        private void ToggleTranslation()
+        {
+            if (translating) { StopTranslation(); return; }
+            if (backend == null || backend.Mode != "Companion") return;
+            int revision = ++translationRevision;
+            translating = true;
+            translationReady = false;
+            translationText = "";
+            SetTranslationStatus("Starting your vision model…");
+            backend.Api("/api/unity/start-services", "{}", (_, error) =>
+            {
+                if (this == null || revision != translationRevision) return;
+                if (error != null) { StopTranslation(error); return; }
+                backend.Api("/api/unity/screen/translation",
+                    new JObject { ["enabled"] = true, ["revision"] = revision }.ToString(Formatting.None), (_, enableError) =>
+                    {
+                        if (this == null || revision != translationRevision) return;
+                        if (enableError != null) { StopTranslation(enableError); return; }
+                        translationReady = true;
+                        nextTranslation = Time.unscaledTime + 1;
+                        SetTranslationStatus("Waiting for the screen to settle…");
+                    });
+            });
+        }
+
+        private void StopTranslation(string status = "Translation off")
+        {
+            if (!translating) return;
+            int revision = ++translationRevision;
+            translating = false;
+            translationReady = false;
+            translationText = "";
+            if (backend != null && backend.Connected) backend.Api("/api/unity/screen/translation",
+                new JObject { ["enabled"] = false, ["revision"] = revision }.ToString(Formatting.None), (_, __) => { });
+            SetTranslationStatus(status);
+        }
+
+        private void SetTranslationStatus(string text)
+        {
+            translationStatus = text;
+            TranslationChanged?.Invoke();
+        }
+
+        private void PollTranslation()
+        {
+            if (!translationReady || translationInFlight || Time.unscaledTime < nextTranslation || backend.Busy) return;
+            translationInFlight = true;
+            int revision = translationRevision;
+            backend.Api("/api/unity/screen/translation", null, (json, error) =>
+            {
+                translationInFlight = false;
+                nextTranslation = Time.unscaledTime + .7f;
+                if (this == null || revision != translationRevision) return;
+                if (error != null) { StopTranslation(error); return; }
+                try
+                {
+                    var result = JObject.Parse(json);
+                    string state = (string)result["state"];
+                    if (state == "stopped") { StopTranslation(); return; }
+                    if (state == "translated") translationText = (string)result["text"] ?? "";
+                    SetTranslationStatus(state is "translated" or "unchanged" ?
+                        "Watching for the next view" : state == "translating" ? "Translating…" : "Waiting for the screen to settle…");
+                }
+                catch (JsonException) { StopTranslation("Sakura received an invalid translation response."); }
+            });
+        }
+
+        private void BuildTranslation(VisualElement parent)
+        {
+            var card = new VisualElement();
+            card.AddToClassList("card");
+            parent.Add(card);
+            var heading = new Label("Screen translation");
+            heading.AddToClassList("card-title");
+            card.Add(heading);
+            var note = new Label("Translate visible Japanese, Korean, or Chinese into English. Sakura sends changed views to your selected vision model after you pause scrolling. Keep the comic on the primary display and Sakura beside it.");
+            note.AddToClassList("description");
+            note.style.whiteSpace = WhiteSpace.Normal;
+            card.Add(note);
+            var toggle = new Button(ToggleTranslation) { name = "screen-translation-toggle" };
+            card.Add(toggle);
+            var status = new Label();
+            status.AddToClassList("description");
+            status.style.whiteSpace = WhiteSpace.Normal;
+            card.Add(status);
+            var content = new Label { enableRichText = false };
+            content.style.whiteSpace = WhiteSpace.Normal;
+            content.selection.isSelectable = true;
+            card.Add(content);
+            var copy = new Button(() => GUIUtility.systemCopyBuffer = translationText) { text = "Copy English translation" };
+            card.Add(copy);
+            void Refresh()
+            {
+                toggle.text = translating ? "Stop translation" : "Translate screen to English";
+                status.text = translationStatus;
+                content.text = translationText;
+                copy.SetEnabled(!string.IsNullOrEmpty(translationText));
+            }
+            TranslationChanged += Refresh;
+            card.RegisterCallback<DetachFromPanelEvent>(_ => { TranslationChanged -= Refresh; StopTranslation(); });
+            Refresh();
+        }
+
         private void Update()
         {
             if (backend == null) return;
             if (voice != null && voice.InputLevel > .008f) lastMicActivity = Time.unscaledTime;
-            if (backend.Mode != "Companion") { if (AutoGameEnabled || GameActive) { AutoGameEnabled = false; LeaveGame(); } if (ScreenEnabled || starting) StopScreen(); return; }
+            if (backend.Mode != "Companion") { if (AutoGameEnabled || GameActive) { AutoGameEnabled = false; LeaveGame(); } if (ScreenEnabled || starting) StopScreen(); StopTranslation(); return; }
+            PollTranslation();
             if (CaptureReady(ScreenEnabled, starting, captureLeaseReady, capturing) && Time.unscaledTime >= nextCapture) Capture(generation);
             if (AutoGameEnabled && !pollingGame && Time.unscaledTime >= nextGamePoll) PollGame();
             if (ScreenEnabled && !observing && !reacting && Time.unscaledTime >= nextObservation && !backend.Busy &&
@@ -462,9 +580,10 @@ namespace Sakura.Unity
         public void BuildPanel(SakuraBackend owner, VisualElement parent)
         {
             backend = owner; voice = GetComponent<SakuraVoice>();
+            BuildTranslation(parent);
             var card = new VisualElement(); card.AddToClassList("card"); parent.Add(card);
-            var title = new Label("Screen & games"); title.AddToClassList("card-title"); card.Add(title);
-            var screen = new Toggle("Share my desktop with Sakura"); card.Add(screen);
+            var title = new Label(SakuraLocalization.L("studio.heading.screenGames", "Screen & games")); title.AddToClassList("card-title"); card.Add(title);
+            var screen = new Toggle(SakuraLocalization.L("studio.chat.shareDesktop", "Share my desktop with Sakura")); card.Add(screen);
             var reactions = new Toggle("Occasional screen reactions"); card.Add(reactions);
             var analyze = new Button(AnalyzeNow) { text = "Analyze screen now" }; card.Add(analyze);
             var screenStatus = new Label(Status); screenStatus.AddToClassList("description"); card.Add(screenStatus);
@@ -530,7 +649,7 @@ namespace Sakura.Unity
                 catch (JsonException) { Notify("Could not read the saved game type."); }
             });
         }
-        private void OnDisable() { AutoGameEnabled = false; LeaveGame(); StopScreen(); }
+        private void OnDisable() { AutoGameEnabled = false; LeaveGame(); StopScreen(); StopTranslation(); }
         private void OnDestroy() { if (backend != null) backend.ReplyReceived -= DirectReply; }
     }
 }

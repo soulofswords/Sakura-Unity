@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 namespace Sakura.Unity
 {
@@ -36,6 +37,7 @@ namespace Sakura.Unity
         public string MicrophoneDevice = "";
         [Range(.001f, .1f)] public float SpeechThreshold = .012f;
         public event Action<string> TranscriptReceived;
+        public event Action<string> DictationReceived;
         public event Action<string> StatusChanged;
         public event Action<bool> ListeningChanged;
         public bool Listening { get; private set; }
@@ -61,14 +63,17 @@ namespace Sakura.Unity
         private AudioListener ownedListener;
         private SpeechGate gate;
         private readonly List<float> heldSpeech = new List<float>();
+        private float[] microphoneBlock, monoBlock;
         private string activeDevice;
         private int readFrame, generation, playbackGeneration;
         private bool pushToTalk, recognizing, starting, loadingSettings, settingsReady, wakeEnabled;
+        private bool dictation, shortcutHeld;
         private bool microphoneHasSamples;
         private bool enrolling, resumeAfterEnrolment;
         private bool captureInterruptOnly;
         private SakuraAvatarActions sleepActions;
         private string pendingSpeechText;
+        private SakuraAvatarExpressions speechExpressions;
         private readonly PlaybackEchoGuard echoGuard = new PlaybackEchoGuard();
         private readonly BargeInDetector bargeIn = new BargeInDetector();
         private bool bargeInTriggered, ducked, bargeInHadPlayback;
@@ -117,7 +122,7 @@ namespace Sakura.Unity
         }
 
         public void StartListening() { StartInput(false); }
-        public void BeginPushToTalk() { StartInput(true); }
+        public void BeginPushToTalk(bool draftOnly = false) { StartInput(true, draftOnly); }
 
         public bool TryPauseForEnrolment()
         {
@@ -138,15 +143,16 @@ namespace Sakura.Unity
             else SetStatus("Microphone OFF");
         }
 
-        private void StartInput(bool held)
+        private void StartInput(bool held, bool draftOnly = false)
         {
             if (!isActiveAndEnabled) return;
             if (enrolling) { SetStatus("Finish voice enrolment before starting conversation listening."); return; }
             if (!Companion) { SetStatus("Microphone OFF · available in Companion mode"); return; }
             StopListening(); StopSpeaking();
-            pushToTalk = held; Listening = true;
+            pushToTalk = held; dictation = draftOnly; Listening = true; resumeAt = 0;
             ListeningChanged?.Invoke(true);
-            RefreshSettings();
+            if (!settingsReady) RefreshSettings();
+            if (held && !draftOnly) Backend.WarmVoiceServices();
             StartCoroutine(OpenMicrophone(generation));
         }
 
@@ -179,12 +185,30 @@ namespace Sakura.Unity
                 gate = new SpeechGate(microphone.frequency, SpeechThreshold, .3f, .65f, 15f);
                 if (!captureInterruptOnly) { bargeIn.Reset(); bargeInTriggered = false; Unduck(); }
                 heldSpeech.Clear();
-                SetStatus(pushToTalk ? "Microphone ON · speak, then release" : ListeningText());
+                SetStatus(pushToTalk ? (dictation ? "Dictating · release to keep the text as a draft" : "Microphone ON · speak, then release") : ListeningText());
             }
             finally { starting = false; }
         }
 
         private bool CanCapture(int captureGeneration) => Listening && captureGeneration == generation && isActiveAndEnabled && Companion;
+        private void UpdateVoiceShortcut()
+        {
+            var keyboard = Keyboard.current;
+            if (recognizing && pushToTalk && keyboard?.escapeKey.wasPressedThisFrame == true) StopListening();
+            if (shortcutHeld)
+            {
+                if (!Application.isFocused || keyboard == null || keyboard.escapeKey.wasPressedThisFrame)
+                { shortcutHeld = false; StopListening(); }
+                else if (!keyboard.spaceKey.isPressed)
+                { shortcutHeld = false; EndPushToTalk(); }
+                return;
+            }
+            if (Application.isFocused && keyboard != null && keyboard.ctrlKey.isPressed && keyboard.altKey.isPressed && keyboard.spaceKey.wasPressedThisFrame)
+            {
+                BeginPushToTalk(keyboard.shiftKey.isPressed);
+                shortcutHeld = Listening && pushToTalk;
+            }
+        }
         private string ListeningText()
         {
             if (Speaking) return BargeInEnabled
@@ -210,10 +234,11 @@ namespace Sakura.Unity
                 if (Speaking && Backend.Mode != playbackMode) StopSpeaking();
                 return;
             }
+            UpdateVoiceShortcut();
             if (!Listening) return;
             if (bargeInTriggered && !Speaking && !recognizing && (gate == null || !gate.Active) && Time.realtimeSinceStartup - bargeInLatchAt > .8f)
             { bargeInTriggered = false; bargeIn.Reset(); Unduck(); }
-            if (recognizing || ((Speaking || Backend.Busy) && !BargeInEnabled) || Time.realtimeSinceStartup < resumeAt)
+            if (recognizing || (!pushToTalk && (Speaking || Backend.Busy) && !BargeInEnabled) || Time.realtimeSinceStartup < resumeAt)
             {
                 if (microphone != null) CloseMicrophone();
                 return;
@@ -224,6 +249,11 @@ namespace Sakura.Unity
                 return;
             }
             if (!pushToTalk && captureInterruptOnly != (BargeInEnabled && (Speaking || Backend.Busy || bargeInTriggered))) { CloseMicrophone(); return; }
+            DrainMicrophone(false);
+        }
+
+        private void DrainMicrophone(bool flushHeld)
+        {
             int position = Microphone.GetPosition(activeDevice);
             if (position < 0 || !Microphone.IsRecording(activeDevice)) { FailInput("Microphone disconnected or stopped. Check the selected device and retry."); return; }
             if (position > 0) microphoneHasSamples = true;
@@ -231,15 +261,18 @@ namespace Sakura.Unity
             { FailInput("Microphone produced no audio. Check Windows microphone access and the selected device."); return; }
             int available = (position - readFrame + microphone.samples) % microphone.samples;
             int block = Mathf.Max(1, microphone.frequency / 50);
-            while (available >= block && microphone != null)
+            while (available > 0 && (available >= block || flushHeld) && microphone != null)
             {
-                var interleaved = new float[block * microphone.channels];
+                int frames = Mathf.Min(available, block), channels = microphone.channels;
+                var interleaved = frames == block
+                    ? (microphoneBlock != null && microphoneBlock.Length == frames * channels ? microphoneBlock : (microphoneBlock = new float[frames * channels]))
+                    : new float[frames * channels];
                 if (!microphone.GetData(interleaved, readFrame)) { FailInput("Could not read microphone audio. Select another microphone and retry."); return; }
-                var mono = new float[block];
-                for (int frame = 0; frame < block; frame++)
-                    for (int channel = 0; channel < microphone.channels; channel++) mono[frame] += interleaved[frame * microphone.channels + channel] / microphone.channels;
-                readFrame = (readFrame + block) % microphone.samples; available -= block;
-                InputLevel = Rms(mono);
+                var mono = frames == block
+                    ? (monoBlock != null && monoBlock.Length == frames ? monoBlock : (monoBlock = new float[frames]))
+                    : new float[frames];
+                InputLevel = Downmix(interleaved, mono, channels);
+                readFrame = (readFrame + frames) % microphone.samples; available -= frames;
                 if (BargeInEnabled && !pushToTalk && captureInterruptOnly)
                 {
                     if (captureOutput == AudioOutput.Headphones && Speaking && !bargeInTriggered && InputLevel >= SpeechThreshold)
@@ -248,7 +281,7 @@ namespace Sakura.Unity
                     }
                     else if (captureOutput == AudioOutput.Speakers && Speaking)
                     {
-                        var state = bargeIn.Push(InputLevel, PlaybackRms(), block / (float)microphone.frequency);
+                    var state = bargeIn.Push(InputLevel, PlaybackRms(), frames / (float)microphone.frequency);
                         if (state == BargeInState.Confirmed) { bargeInTriggered = true; bargeInLatchAt = Time.realtimeSinceStartup; Duck(); SetStatus("Listening to you…"); }
                         else if (state == BargeInState.Candidate) { bargeInTriggered = true; bargeInLatchAt = Time.realtimeSinceStartup; Duck(); }
                         else if (state == BargeInState.Idle) Unduck();
@@ -257,9 +290,9 @@ namespace Sakura.Unity
                 if (pushToTalk)
                 {
                     heldSpeech.AddRange(mono);
-                    if (heldSpeech.Count >= microphone.frequency * 45) { EndPushToTalk(); return; }
+                    if (!flushHeld && heldSpeech.Count >= microphone.frequency * 45) { FinishHeldCapture(); return; }
                 }
-                else if (gate.Push(mono))
+                else if (gate.Push(mono, InputLevel))
                 {
                     var pcm = gate.Take();
                     bool barge = captureInterruptOnly;
@@ -275,8 +308,15 @@ namespace Sakura.Unity
         public void EndPushToTalk()
         {
             if (!Listening || !pushToTalk) return;
+            if (microphone != null) DrainMicrophone(true);
+            if (Listening) FinishHeldCapture();
+        }
+
+        private void FinishHeldCapture()
+        {
             int rate = microphone != null ? microphone.frequency : 16000;
             float[] pcm = heldSpeech.ToArray();
+            heldSpeech.Clear();
             CloseMicrophone(); Listening = false; ListeningChanged?.Invoke(false);
             if (pcm.Length < rate * .25f || Rms(pcm) < SpeechThreshold) { SetStatus("Microphone OFF · no clear speech captured. Hold the microphone while speaking."); return; }
             Submit(pcm, rate);
@@ -287,6 +327,7 @@ namespace Sakura.Unity
             int captureGeneration = generation;
             float capturedAt = Time.realtimeSinceStartup;
             bool wasHeld = pushToTalk;
+            bool wasDictating = wasHeld && dictation;
             CloseMicrophone(); recognizing = true; SetStatus("Recognising speech…");
             byte[] wav = EncodeWav(pcm, sampleRate);
             bool offlineApproved = false;
@@ -308,6 +349,19 @@ namespace Sakura.Unity
                 if (!string.IsNullOrEmpty(result.error)) { Reject(result.error); return; }
                 string text = (result.text ?? "").Trim();
                 if (text.Length == 0) { Reject("No clear speech recognised. Check the selected microphone and try again."); return; }
+                if (wasHeld) Debug.Log($"[Sakura] Voice release to transcript: {(Time.realtimeSinceStartup - capturedAt) * 1000:F0} ms");
+                if (wasDictating)
+                {
+                    DictationReceived?.Invoke(text);
+                    SetStatus("Dictation added to your draft · microphone OFF");
+                    return;
+                }
+                if (wasHeld && IsStopVoiceCommand(text))
+                {
+                    StopListening();
+                    SetStatus("Microphone OFF");
+                    return;
+                }
                 if (!wasHeld && echoGuard.Matches(text, capturedAt, barge) && (barge || ExtractWakeCommand(text, wakePhrase) == null))
                 { Reject(barge ? "Speaker echo ignored · continuing" : "Speaker echo ignored · listening"); return; }
                 bool woke = false;
@@ -342,9 +396,16 @@ namespace Sakura.Unity
                     wakeDeadline = 0;
                 }
                 bargeIn.Reset(); bargeInTriggered = false; Unduck();
-                TranscriptReceived?.Invoke(text);
-                Backend.SendChat(text);
-                SetStatus(Listening ? ListeningText() : "Speech sent · microphone OFF");
+                if (Backend.SendChat(text))
+                {
+                    TranscriptReceived?.Invoke(text);
+                    SetStatus(Listening ? ListeningText() : "Speech sent · microphone OFF");
+                }
+                else
+                {
+                    DictationReceived?.Invoke(text);
+                    SetStatus("Sakura is busy or unavailable. Speech added to your draft.");
+                }
             });
             if (wakeEnabled && !wasHeld && !barge && Time.realtimeSinceStartup >= wakeDeadline)
             {
@@ -383,7 +444,7 @@ namespace Sakura.Unity
             return EncodeWav(mono, 16000);
         }
 
-        private void PlayReply(string relativeAudio)
+        internal void PlayReply(string relativeAudio, string mood)
         {
             if (!Companion || !isActiveAndEnabled || string.IsNullOrEmpty(relativeAudio))
             {
@@ -392,7 +453,7 @@ namespace Sakura.Unity
                 return;
             }
             string text = pendingSpeechText; pendingSpeechText = null;
-            PlayAudio(relativeAudio, text);
+            PlayAudio(relativeAudio, text, mood: mood);
         }
 
         public void PlayReadout(string relativeAudio)
@@ -401,13 +462,17 @@ namespace Sakura.Unity
             PlayAudio(relativeAudio);
         }
 
-        public void PlayCohost(string relativeAudio) => PlayReply(relativeAudio);
+        public void PlayCohost(string relativeAudio) => PlayReply(relativeAudio, null);
 
         private void ReadSpeechText(Newtonsoft.Json.Linq.JObject reply) { pendingSpeechText = (string)reply["speech_reply"] ?? (string)reply["reply"]; }
         internal void SetSpeechCaption(string text) => pendingSpeechText = text;
+        internal void PlayStartupGreeting(string audio, string text)
+        {
+            if (Companion && isActiveAndEnabled && !Speaking) PlayAudio(audio, text, releasePendingReply: false);
+        }
         private void SleepChanged(bool sleeping) { if (sleeping) { StopSpeaking(); wakeDeadline = 0; SetStatus("Sleeping · say wake up Sakura or your wake phrase"); } }
 
-        private void PlayAudio(string relativeAudio, string text = null)
+        private void PlayAudio(string relativeAudio, string text = null, bool releasePendingReply = true, string mood = null)
         {
             StopSpeaking(); CloseMicrophone();
             int playback = playbackGeneration;
@@ -421,16 +486,40 @@ namespace Sakura.Unity
                 if (error != null || clip == null)
                 {
                     Debug.LogWarning("[Sakura] speech download failed: " + (error ?? "empty audio"));
-                    SetStatus("Voice playback failed: " + (error ?? "empty audio")); Backend?.ReleasePendingReply(); resumeAt = Time.realtimeSinceStartup + .65f; return;
+                    SetStatus("Voice playback failed: " + (error ?? "empty audio"));
+                    if (releasePendingReply) Backend?.ReleasePendingReply();
+                    resumeAt = Time.realtimeSinceStartup + .65f; return;
                 }
                 if (speaker == null) { Debug.LogWarning("[Sakura] speech audio source is missing."); Destroy(clip); return; }
                 Debug.Log("[Sakura] speech playing " + clip.length.ToString("0.00") + "s " + clip.frequency + "Hz, listener volume " + AudioListener.volume + " mute " + AudioListener.pause);
-                speaker.clip = clip; Backend?.ReleasePendingReply(); speaker.Play(); echoGuard.Remember(text, Time.realtimeSinceStartup);
+                speaker.clip = clip;
+                if (releasePendingReply) Backend?.ReleasePendingReply();
+                speaker.Play(); echoGuard.Remember(text, Time.realtimeSinceStartup);
+                if (mood != null) ApplySpeechFace(mood, playback);
                 captionPages = SplitCaption(text);
                 if (BargeInEnabled && Companion) resumeAt = 0;
                 playbackRmsUnavailable = false;
                 bargeIn.Reset(); bargeInTriggered = false;
                 StartCoroutine(CompletePlayback(playback));
+            });
+        }
+
+        private void ApplySpeechFace(string mood, int playback)
+        {
+            var viewport = GetComponent<SakuraAvatarViewport>();
+            var expressions = viewport?.Expressions;
+            if (expressions == null) return;
+            Backend.Api("/api/settings", null, (json, error) =>
+            {
+                if (this == null || error != null || playback != playbackGeneration || !Companion
+                    || !Speaking || expressions == null || expressions != viewport.Expressions) return;
+                try
+                {
+                    string choice = Newtonsoft.Json.Linq.JObject.Parse(json).Value<string>("avatar_emotion") ?? "auto";
+                    if (expressions.SetReplyMood(choice == "auto" ? mood : choice, speaker.clip.length - speaker.time))
+                        speechExpressions = expressions;
+                }
+                catch (Newtonsoft.Json.JsonException) { }
             });
         }
 
@@ -466,7 +555,7 @@ namespace Sakura.Unity
             speaker.volume = savedVolume; ducked = false;
         }
 
-        private float PlaybackRms()
+        internal float PlaybackRms()
         {
             var clip = speaker == null ? null : speaker.clip;
             if (clip == null || !speaker.isPlaying) return 0f;
@@ -485,6 +574,8 @@ namespace Sakura.Unity
         private void ReleasePlayback()
         {
             captionPages = Array.Empty<string>();
+            if (speechExpressions != null) speechExpressions.StopReplyMood();
+            speechExpressions = null;
             if (speaker == null) return;
             speaker.Stop(); var clip = speaker.clip; speaker.clip = null;
             if (clip != null) Destroy(clip);
@@ -511,11 +602,16 @@ namespace Sakura.Unity
         public void StopListening()
         {
             if (enrolling) resumeAfterEnrolment = false;
-            generation++; recognizing = false; wakeDeadline = 0;
+            generation++; recognizing = false; wakeDeadline = 0; shortcutHeld = false;
             bool wasListening = Listening; Listening = false; CloseMicrophone(); heldSpeech.Clear();
             Unduck(); bargeIn.Reset(); bargeInTriggered = false; captureInterruptOnly = false;
             if (wasListening) ListeningChanged?.Invoke(false);
             SetStatus("Microphone OFF");
+        }
+
+        private void OnApplicationFocus(bool focused)
+        {
+            if (!focused && shortcutHeld) StopListening();
         }
 
         private void CloseMicrophone()
@@ -558,6 +654,30 @@ namespace Sakura.Unity
                 }
                 return stream.ToArray();
             }
+        }
+
+        public static bool IsStopVoiceCommand(string text) =>
+            Regex.IsMatch((text ?? "").Trim(), @"\A(?:stop speaking|stop listening|microphone off)[.!?]*\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        public static string AppendDraft(string original, string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return original ?? "";
+            if (string.IsNullOrWhiteSpace(original)) return text.Trim();
+            return original.TrimEnd() + " " + text.Trim();
+        }
+
+        public static float Downmix(float[] interleaved, float[] mono, int channels)
+        {
+            double energy = 0;
+            for (int frame = 0; frame < mono.Length; frame++)
+            {
+                float sum = 0;
+                int offset = frame * channels;
+                for (int channel = 0; channel < channels; channel++) sum += interleaved[offset + channel];
+                float sample = mono[frame] = sum / channels;
+                energy += sample * sample;
+            }
+            return mono.Length == 0 ? 0 : (float)Math.Sqrt(energy / mono.Length);
         }
 
         public static float Rms(float[] samples)
@@ -653,9 +773,10 @@ namespace Sakura.Unity
                 this.threshold = threshold; preRoll = rate * 3 / 10;
                 minimum = (int)(rate * minimumSeconds); silence = (int)(rate * silenceSeconds); maximum = (int)(rate * maximumSeconds);
             }
-            public bool Push(float[] block)
+            public bool Push(float[] block) => Push(block, Rms(block));
+            public bool Push(float[] block, float level)
             {
-                bool speech = Rms(block) >= threshold;
+                bool speech = level >= threshold;
                 if (!active && !speech)
                 {
                     segment.AddRange(block);
