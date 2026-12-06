@@ -60,4 +60,6 @@ Active migration, verified per change: VRM/PMX/Live2D rendering, transparent Com
 
 ## License
 
-The [main Sakura repository's license](https://github.com/soulofswords/Sakura#licence) identifies GNU GPL v3.0 for Sakura's original application source and documents the optional Live2D integration exception. Third-party packages and SDKs (UniVRM, Cubism, MMD tooling, WebView toolkit) retain their own licenses. Personal character models, artwork and weights are excluded. The embedded MMD Loader includes redistributable upstream test fixtures and sample models.
+Sakura Unity's original application source is licensed under **GNU GPL version 3**; the full text is in [LICENSE](LICENSE). Linking it with the unmodified Live2D Cubism runtime is covered by the optional permission in [LICENSE-EXCEPTIONS.md](LICENSE-EXCEPTIONS.md).
+
+Third-party packages and SDKs (UniVRM, Cubism, MMD tooling, WebView toolkit, Unity packages) retain their own licenses — see [Docs/ThirdPartyNotices.md](Docs/ThirdPartyNotices.md). Personal character models, artwork and weights are excluded. The embedded MMD Loader includes redistributable upstream test fixtures and sample models.

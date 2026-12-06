@@ -13,3 +13,18 @@ These assemblies are included under `Assets/Plugins` for `Sakura.Runtime` CP932/
 | `System.Runtime.CompilerServices.Unsafe.dll` | [System.Runtime.CompilerServices.Unsafe](https://www.nuget.org/packages/System.Runtime.CompilerServices.Unsafe/6.0.0) | 6.0.0 | MIT | `01748200F2400C742AA689F1F5101BD6298EFDFD92C00C18F4FA473847235BA9` |
 
 These support the `shift-jis-encoding` parity check. They do not change imported model data or the source PMX/VRM/Live2D files.
+
+## Embedded packages and renderers
+
+Everything under `Packages/` and `Assets/Live2D/` is third-party code with its own terms. The top-level GPL applies to Sakura's original source, not to these components, and does not grant rights to redistribute them on its own conditions.
+
+| Component | Location | Terms |
+|---|---|---|
+| UniVRM (`com.vrmc.vrm`, `com.vrmc.gltf`) | `Packages/com.vrmc.vrm`, `Packages/com.vrmc.gltf` | MIT. © 2020 VRM Consortium, © 2018 Masataka SUMI (MToon), © 2018 ousttrue. See `LICENSE.txt` and `LICENSE.md` in each package. |
+| MMD Loader (`com.yohawing.mmd-loader`) | `Packages/com.yohawing.mmd-loader` | MIT, © 2026 yohawing (`LICENSE`). The native `mmd_runtime_ffi` builds for Windows, Android, iOS and macOS ship under the same terms. |
+| WebView Toolkit (`com.webviewtoolkit.core`) | `Packages/com.webviewtoolkit.core` | MIT, © 2026 WebView Toolkit (`LICENSE`). |
+| Live2D Cubism SDK for Unity | `Assets/Live2D/Cubism` | Proprietary, not GPL. `LICENSE.md` and `NOTICE.md` / `NOTICE.ja.md` in that folder, plus the [Live2D proprietary software licence agreement](https://www.live2d.com/eula/live2d-proprietary-software-license-agreement_en.html) and [SDK publication terms](https://www.live2d.com/en/sdk/license/). Combining it with Sakura source is covered by the optional permission in `LICENSE-EXCEPTIONS.md`. |
+| Sample avatar fixtures | `Assets/Resources/Sakura/SampleAvatar` | MIT, © 2026 yohawing (`LICENSE.txt`). |
+| Unity packages | `Packages/manifest.json` | Each `com.unity.*` package is used under Unity's own terms. |
+
+Imported PMX, PMD, VRM and Live2D characters, their textures, motions and voices are not part of this repository and are not covered by its licence. Obtain the creator's or publisher's permission before sharing any model you import.
