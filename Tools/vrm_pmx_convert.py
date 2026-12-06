@@ -8,9 +8,12 @@ uses stdin line `CANCEL` to stop the child process and discard its private stage
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
+import math
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import struct
@@ -53,7 +56,9 @@ def safe_name(value: str) -> str:
 
 
 def output_path(model_root: Path, name: str, extension: str, source: Path) -> Path:
-    root = (Path(model_root) / "converted").resolve()
+    root = Path(model_root).resolve() / "converted"
+    if root.resolve() != root:
+        raise ValueError("The converted-model folder cannot be a filesystem link.")
     output = (root / safe_name(name)).resolve()
     if output == Path(source).resolve() or not output.is_relative_to(root):
         raise ValueError("Unsafe output path; conversion cannot overwrite its source.")
@@ -96,19 +101,134 @@ def converter_script(converter_root: Path, source_ext: str) -> Path:
     return script
 
 
-def mapping_report(source_name: str, output_name: str, source_ext: str, output_bytes: int) -> dict:
+def validate_pmx_textures(package, references):
+    package = Path(package).resolve(strict=True)
+    for reference in references:
+        if not reference:
+            continue
+        relative = Path(reference.replace("\\", "/"))
+        # Check the converter's exact-path and basename-fallback lookups before either runs.
+        if relative.anchor or ":" in reference or ".." in relative.parts or not relative.name or any(
+                not (package / candidate).resolve().is_relative_to(package)
+                for candidate in (relative, relative.name)):
+            raise ValueError("PMX conversion requires all texture references to stay inside the model folder.")
+
+
+def strip_source_rig(model):
+    """Keep rendered geometry and bind every PMX vertex to one neutral root."""
+    model["bones"] = [{"name": "Sakura appearance root", "name_en": "Sakura appearance root",
+                       "pos": [0.0, 0.0, 0.0], "parent": -1, "layer": 0, "flag": 0,
+                       "tail": [0.0, 1.0, 0.0]}]
+    for vertex in model["vertices"]:
+        vertex.update(wtype=0, wbones=[0], wweights=[])
+    for key in ("rigid_bodies", "joints", "frames"):
+        model[key] = []
+    model["soft_bodies"] = 0
+    morphs = model.get("morphs", [])
+    kept = {index: morph for index, morph in enumerate(morphs) if morph["kind"] not in (2, 10)}
+    mapping = {old: new for new, old in enumerate(kept)}
+    for morph in kept.values():
+        if morph["kind"] in (0, 9):
+            morph["offsets"] = [(mapping[index], weight) for index, weight in morph["offsets"] if index in mapping]
+    model["morphs"] = list(kept.values())
+    return model
+
+
+def repair_pmx_weights(model):
+    """Keep a usable rig, repairing malformed influences without moving weights to another slot."""
+    bones = model["bones"]
+    if not bones:
+        return
+    root = next((index for index, bone in enumerate(bones) if bone["parent"] == -1), 0)
+    for vertex in model["vertices"]:
+        indices, weights = vertex["wbones"], vertex["wweights"]
+        deform = vertex["wtype"]
+        if deform == 0:
+            weights = [1.0]
+        elif deform in (1, 3):
+            first = weights[0] if weights else 1.0
+            weights = [first, 1.0 - first]
+        if (len(indices) == len(weights) and all(0 <= index < len(bones) for index in indices)
+                and all(math.isfinite(weight) and 0 <= weight <= 1 for weight in weights)
+                and math.isclose(sum(weights), 1.0, abs_tol=1e-5)):
+            continue
+        totals = {}
+        for index, weight in zip(indices, weights):
+            if 0 <= index < len(bones) and math.isfinite(weight) and weight > 0:
+                totals[index] = totals.get(index, 0.0) + min(1.0, weight)
+        items = list(totals.items()) or [(root, 1.0)]
+        total = sum(weight for _, weight in items)
+        indices = [index for index, _ in items]
+        weights = [weight / total for _, weight in items]
+        if len(items) == 1:
+            vertex.update(wtype=0, wbones=indices, wweights=[])
+        elif len(items) == 2:
+            vertex.update(wtype=1, wbones=indices, wweights=weights[:1])
+        else:
+            vertex.update(wtype=2, wbones=(indices + [indices[0]] * 4)[:4], wweights=(weights + [0.0] * 4)[:4])
+
+
+def normalized_vrm_accessor(document, index, values):
+    accessor = document["accessors"][index]
+    if not accessor.get("normalized"):
+        return values
+    component = accessor["componentType"]
+    if component in (5121, 5123):
+        scale = 255 if component == 5121 else 65535
+        return [value / scale for value in values]
+    if component in (5120, 5122):
+        scale = 127 if component == 5120 else 32767
+        return [max(-1.0, value / scale) for value in values]
+    return values
+
+
+def run_guarded_pmx_converter(script, arguments, appearance_only=False):
+    script = Path(script)
+    parser = script.parent.parent / "formats" / "pmxio.py"
+    spec = importlib.util.spec_from_file_location("pmxio", parser)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    read = module.read_pmx
+
+    def read_checked(path):
+        model = read(path)
+        validate_pmx_textures(Path(path).parent, model["textures"])
+        if appearance_only:
+            return strip_source_rig(model)
+        repair_pmx_weights(model)
+        return model
+
+    if appearance_only:
+        write = module.write_pmx
+        module.write_pmx = lambda model, path: write(strip_source_rig(model), path)
+    module.read_pmx = read_checked
+    sys.modules["pmxio"] = module
+    if script.name == "vrm2pmx.py":
+        vrm_spec = importlib.util.spec_from_file_location("vrmio", parser.with_name("vrmio.py"))
+        vrmio = importlib.util.module_from_spec(vrm_spec)
+        vrm_spec.loader.exec_module(vrmio)
+        accessor = vrmio.read_accessor
+        vrmio.read_accessor = lambda gltf, data, index: normalized_vrm_accessor(gltf, index, accessor(gltf, data, index))
+        sys.modules["vrmio"] = vrmio
+    sys.argv = [str(script), *arguments]
+    runpy.run_path(str(script), run_name="__main__")
+
+
+def mapping_report(source_name: str, output_name: str, source_ext: str, output_bytes: int, appearance_only=False) -> dict:
     direction = "VRM to PMX" if source_ext.lower() == ".vrm" else "PMX to VRM"
     return {
         "schema": 1, "status": "needs-review", "direction": direction,
+        "mode": "appearance" if appearance_only else "rigged",
         "source": Path(source_name).name, "output": Path(output_name).name,
         "output_bytes": output_bytes, "converter_commit": PINNED_COMMIT,
         "limitations": [
-            "⚠️ Humanoid bones: Mapped heuristically. Inspect the generated rig and adjust bone names/axes/weights as needed. Some bone combinations may not transfer correctly.",
+            ("Source bones and skin weights are omitted; the target uses neutral placeholders."
+             if appearance_only else "Bone hierarchy and up to four skin influences per vertex are converted. PMX SDEF/QDEF use linear skinning in VRM; bone axes, constraints, and IK may need target-side adjustment."),
             "⚠️ Morphs/Expressions: Support depends on source data structure. Not guaranteed one-to-one mapping; some shapes may be lost or altered.",
             "⚠️ Materials & Textures: Converted best-effort. Alpha channels, toon shading, sphere mapping, and MToon properties may change unexpectedly. Re-apply materials manually if needed.",
-            "⚠️ Rigid Bodies & Spring Bones: VRM spring bones and PMX rigid bodies/joints do NOT convert 1:1. Must be rebuilt in the target format using the target format's tools.",
+            ("Source spring bones, rigid bodies, joints, and bone morphs are omitted." if appearance_only else
+             "Spring bones, rigid bodies, and bone morphs have different format semantics. Check the target rig's physics separately."),
             "⚠️ Scale & Axes: Scale factors and forward-axis conventions (Y-up vs Z-up) can differ. Verify stance, handedness, and camera framing after conversion.",
-            "⚠️ Spring Bones: Not supported in PMX format. Must be recreated if needed for the target format.",
             "⚠️ Audio & Physics: Physics parameters and audio clips are not transferred; configure separately in the target engine.",
         ],
     }
@@ -147,11 +267,22 @@ def parse_args(argv=None):
     parser.add_argument("--python", required=True, dest="python_exe")
     parser.add_argument("--output-name", required=True)
     parser.add_argument("--job-id", required=True)
+    parser.add_argument("--appearance-only", action="store_true")
     return parser.parse_args(argv)
 
 
 def run(args) -> int:
-    source = validate_source(Path(args.model_root) / "models", Path(args.input))
+    desktop = Path(args.model_root).resolve(strict=True)
+    model_root = (desktop / "models").resolve(strict=True)
+    requested = Path(args.input).absolute()
+    resolved = requested.resolve(strict=True)
+    allowed_root = model_root
+    if not resolved.is_relative_to(model_root) and requested.suffix.lower() == ".pmx":
+        from backend_bridge import linked_pmx_library
+        library = linked_pmx_library(desktop)
+        if library is not None and resolved == requested and resolved.is_relative_to(library):
+            allowed_root = library
+    source = validate_source(allowed_root, resolved)
     output_ext = target_extension(source.suffix)
     name = safe_name(args.output_name)
     converter = Path(args.converter_root).resolve(strict=True)
@@ -159,7 +290,6 @@ def run(args) -> int:
     python_exe = Path(args.python_exe).resolve(strict=True)
     if not python_exe.is_file():
         raise ValueError("Select an installed Python executable.")
-    model_root = (Path(args.model_root).resolve(strict=True) / "models").resolve(strict=True)
     final = output_path(model_root, name, output_ext, source)
     converted_root = final.parent
     converted_root.mkdir(parents=True, exist_ok=True)
@@ -182,9 +312,13 @@ def run(args) -> int:
     threading.Thread(target=read_cancel, daemon=True).start()
     try:
         if source.suffix.lower() == ".vrm":
-            command = [str(python_exe), str(script), str(source), "--out", str(staged_model), "--name", name]
+            command = [str(python_exe), str(Path(__file__).resolve()), "--guarded-pmx", str(script), str(source),
+                       "--out", str(staged_model), "--name", name]
         else:
-            command = [str(python_exe), str(script), str(source), "--out", str(staged_model), "--title", name, "--author", "Sakura"]
+            command = [str(python_exe), str(Path(__file__).resolve()), "--guarded-pmx", str(script), str(source),
+                       "--out", str(staged_model), "--title", name, "--author", "Sakura"]
+        if args.appearance_only:
+            command.insert(3, "--appearance-only")
         emit(4, "Verifying pinned converter and preparing a private output folder")
         environment = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
         child = subprocess.Popen(command, cwd=str(converter), stdin=subprocess.DEVNULL, env=environment,
@@ -216,7 +350,7 @@ def run(args) -> int:
         total = sum(p.stat().st_size for p in files)
         if total > MAX_OUTPUT_BYTES:
             raise RuntimeError("Converted package exceeds Sakura's 4 GiB output limit.")
-        report = mapping_report(source.name, staged_model.name, source.suffix, total)
+        report = mapping_report(source.name, staged_model.name, source.suffix, total, args.appearance_only)
         report["converter_log"] = converter_log
         report["omitted_null_thumbnail"] = normalized_thumbnail
         report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -241,6 +375,13 @@ if __name__ == "__main__":
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     try:
+        if sys.argv[1:2] == ["--guarded-pmx"]:
+            arguments = sys.argv[2:]
+            appearance_only = arguments[:1] == ["--appearance-only"]
+            if appearance_only:
+                arguments = arguments[1:]
+            run_guarded_pmx_converter(arguments[0], arguments[1:], appearance_only)
+            raise SystemExit(0)
         raise SystemExit(run(parse_args()))
     except Exception as error:
         print("SAKURA_CONVERTER_ERROR " + str(error), file=sys.stderr, flush=True)

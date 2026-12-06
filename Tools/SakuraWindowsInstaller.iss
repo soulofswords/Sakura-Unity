@@ -27,7 +27,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#Executable}
 SetupIconFile={#Payload}\Sakura\launcher\{#IconFile}
-OutputBaseFilename=Sakura-{#Edition}-{#Version}-Windows-x64-Setup
+OutputBaseFilename=Sakura-{#Edition}-Setup-Windows-x64
 WizardStyle=modern
 Compression=lzma2/fast
 SolidCompression=yes
@@ -42,11 +42,20 @@ Source: "..\Packages\com.webviewtoolkit.core\LICENSE"; DestDir: "{app}\Licenses"
 Source: "..\Assets\Live2D\Cubism\LICENSE.md"; DestDir: "{app}\Licenses"; DestName: "Live2D Cubism.md"
 Source: "..\Assets\Live2D\Cubism\Plugins\LICENSE.md"; DestDir: "{app}\Licenses"; DestName: "Live2D Cubism Core.md"
 
+[Dirs]
+Name: "{app}\Sakura\models\pmx"
+Name: "{app}\Sakura\models\vrm"
+Name: "{app}\Sakura\models\live2d"
+
+[Tasks]
+Name: "desktopicon"; Description: "Create a desktop shortcut"
+
 [Icons]
-Name: "{autoprograms}\{#Product}"; Filename: "{app}\{#Executable}"
+Name: "{autoprograms}\{#Product}"; Filename: "{app}\{#Executable}"; WorkingDir: "{app}"
+Name: "{userdesktop}\{#Product}"; Filename: "{app}\{#Executable}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#Executable}"; Description: "Launch {#Product}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#Executable}"; WorkingDir: "{app}"; Description: "Launch {#Product}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 function PrepareToInstall(var NeedsRestart: Boolean): String;

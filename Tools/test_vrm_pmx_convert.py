@@ -13,6 +13,45 @@ spec.loader.exec_module(convert)
 
 
 class ConvertSafetyTests(unittest.TestCase):
+    def test_default_conversion_keeps_rig(self):
+        args = convert.parse_args(['--input', 'model.pmx', '--model-root', 'root',
+            '--converter-root', 'converter', '--python', 'python', '--output-name', 'look',
+            '--job-id', 'job'])
+        self.assertFalse(args.appearance_only)
+        self.assertEqual(convert.mapping_report('source', 'target', '.vrm', 42)['mode'], 'rigged')
+
+    def test_pmx_weight_repair_preserves_bone_weight_pairing(self):
+        nodes = [{"parent": -1}, {"parent": 0}, {"parent": 0}]
+        good = {"wtype": 1, "wbones": [1, 2], "wweights": [.65]}
+        bad = {"wtype": 2, "wbones": [9, 1, 2, 1], "wweights": [.2, .3, .4, .1]}
+        convert.repair_pmx_weights({"bones": nodes, "vertices": [good, bad]})
+        self.assertEqual(good, {"wtype": 1, "wbones": [1, 2], "wweights": [.65]})
+        self.assertEqual(bad["wbones"], [1, 2])
+        self.assertAlmostEqual(bad["wweights"][0], .5)
+
+    def test_vrm_unsigned_normalized_weights_are_floats(self):
+        document = {"accessors": [{"componentType": 5121, "normalized": True},
+                                  {"componentType": 5123, "normalized": True},
+                                  {"componentType": 5121}]}
+        self.assertEqual(convert.normalized_vrm_accessor(document, 0, [0, 51, 204]), [0, .2, .8])
+        self.assertEqual(convert.normalized_vrm_accessor(document, 1, [0, 65535]), [0, 1])
+        self.assertEqual(convert.normalized_vrm_accessor(document, 2, [0, 1]), [0, 1])
+
+    def test_appearance_only_discards_rig_and_remaps_visual_morph_groups(self):
+        model = {"vertices": [{"pos": [1, 2, 3], "wtype": 1, "wbones": [8, 4], "wweights": [.5]}],
+                 "bones": [{"name": "Source arm"}], "materials": [{"name": "Face"}],
+                 "textures": ["face.png"], "rigid_bodies": [{}], "joints": [{}], "frames": [{}],
+                 "morphs": [{"kind": 2, "offsets": [(0, (), ())]},
+                            {"kind": 1, "offsets": [(0, (0, 1, 0))]},
+                            {"kind": 0, "offsets": [(0, .5), (1, .8)]}]}
+        convert.strip_source_rig(model)
+        self.assertEqual(model["bones"][0]["name"], "Sakura appearance root")
+        self.assertEqual(model["vertices"], [{"pos": [1, 2, 3], "wtype": 0, "wbones": [0], "wweights": []}])
+        self.assertEqual(model["textures"], ["face.png"])
+        self.assertEqual(model["materials"], [{"name": "Face"}])
+        self.assertEqual(model["morphs"][1]["offsets"], [(0, .8)])
+        self.assertFalse(model["rigid_bodies"] or model["joints"] or model["frames"])
+
     def test_vrm_omits_null_optional_thumbnail_without_changing_binary(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "output.vrm"
@@ -87,6 +126,14 @@ class ConvertSafetyTests(unittest.TestCase):
             too_big = root / "large.vrm"; too_big.write_bytes(b"12345")
             with self.assertRaises(ValueError):
                 convert.validate_source(root, too_big, max_bytes=4)
+
+    def test_converter_checks_texture_boundaries_before_starting_the_converter(self):
+        with tempfile.TemporaryDirectory() as temp:
+            package = Path(temp).resolve() / "character"; package.mkdir()
+            convert.validate_pmx_textures(package, ["textures/body.png", "toon.png", ""])
+            for reference in (str(package.parent / "outside.png"), "../outside.png"):
+                with self.assertRaisesRegex(ValueError, "model folder"):
+                    convert.validate_pmx_textures(package, [reference])
 
     def test_safe_output_never_overwrites_source_or_existing_output(self):
         with tempfile.TemporaryDirectory() as temp:

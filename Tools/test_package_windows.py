@@ -6,10 +6,42 @@ import types
 import unittest
 from unittest.mock import patch
 import zipfile
-from package_windows import cleanup_stale, safe_target, stage, tkinter_runtime_files
+from package_windows import backend_from_package, cleanup_stale, safe_target, stage, tkinter_runtime_files
 
 
 class PackageTests(unittest.TestCase):
+    def test_backend_payload_uses_current_code_and_never_imports_user_settings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, payload = root / 'source', root / 'previous'
+            source.mkdir()
+            (payload / 'Sakura/runtime').mkdir(parents=True)
+            (source / 'app.py').write_text('# current')
+            for name in ('_tkinter.pyd', 'tcl86t.dll', 'tk86t.dll', 'zlib1.dll', 'python312.dll',
+                         'tcl/tcl8.6/init.tcl', 'tcl/tk8.6/tk.tcl', 'Lib/site-packages/tkinter/__init__.py'):
+                file = source / 'runtime' / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(b'portable Tk')
+            (payload / 'Sakura/runtime/_tkinter.pyd').write_bytes(b'old Python 3.11 extension')
+            (payload / 'Sakura/app.py').write_text('# previous')
+            (payload / 'Sakura/runtime/python.exe').write_text('runtime')
+            (payload / 'Sakura/settings.json').write_text('private')
+            marker = payload / '.sakura-unity-package.json'
+            marker.write_text(json.dumps({
+                'format': 1, 'files': ['Sakura/app.py', 'Sakura/runtime/python.exe', 'Sakura/settings.json']
+            }))
+            with self.assertRaises(ValueError):
+                list(backend_from_package(source, payload))
+            marker.write_text(json.dumps({
+                'format': 1, 'files': ['Sakura/app.py', 'Sakura/runtime/python.exe', 'Sakura/runtime/_tkinter.pyd']
+            }))
+            files = {name: path for path, name in backend_from_package(source, payload)}
+            self.assertEqual(files['Sakura/app.py'], source / 'app.py')
+            self.assertEqual(files['Sakura/runtime/python.exe'], payload / 'Sakura/runtime/python.exe')
+            self.assertEqual(files['Sakura/runtime/_tkinter.pyd'], source / 'runtime/_tkinter.pyd')
+            self.assertEqual(files['Sakura/runtime/zlib1.dll'], source / 'runtime/zlib1.dll')
+            self.assertNotIn('Sakura/settings.json', files)
+
     def test_tkinter_runtime_includes_zlib_when_tcl_needs_it(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -50,7 +82,9 @@ class PackageTests(unittest.TestCase):
             (player/'Tools/backend_bridge.py').write_text('# fixture')
             backend = source/'app.py'; backend.write_text('# application')
             builder = types.SimpleNamespace(app_files=lambda: [(backend, 'Sakura/app.py')], editor_files=lambda _: [], DEFAULTS={})
-            with patch('package_windows.load_builder', return_value=builder):
+            with (patch('package_windows.load_builder', return_value=builder),
+                  patch('package_windows.portable_tk_records',
+                        return_value={'Sakura/runtime/_tkinter.pyd': source / 'app.py'})):
                 stage(source, player, output, 'companion')
                 settings = output/'Sakura/settings.json'; settings.write_text('{"keep":true}')
                 models = output/'Sakura/models'; models.mkdir(); (models/'owner.pmx').write_bytes(b'unique')
@@ -74,7 +108,9 @@ class PackageTests(unittest.TestCase):
             builder = types.SimpleNamespace(
                 app_files=lambda: [(file, 'Sakura/'+file.name) for file in current],
                 editor_files=lambda _: [], DEFAULTS={})
-            with patch('package_windows.load_builder', return_value=builder):
+            with (patch('package_windows.load_builder', return_value=builder),
+                  patch('package_windows.portable_tk_records',
+                        return_value={'Sakura/runtime/_tkinter.pyd': source / 'app.py'})):
                 stage(source, player, output, 'companion')
                 (output/'Sakura/models').mkdir(parents=True)
                 (output/'Sakura/models/owner.pmx').write_bytes(b'owner model')
@@ -97,7 +133,9 @@ class PackageTests(unittest.TestCase):
             (player/'Tools/backend_bridge.py').write_text('# fixture')
             backend = source/'app.py'; backend.write_text('# application')
             builder = types.SimpleNamespace(app_files=lambda: [(backend, 'Sakura/app.py')], editor_files=lambda _: [], DEFAULTS={})
-            with patch('package_windows.load_builder', return_value=builder):
+            with (patch('package_windows.load_builder', return_value=builder),
+                  patch('package_windows.portable_tk_records',
+                        return_value={'Sakura/runtime/_tkinter.pyd': source / 'app.py'})):
                 stage(source, player, output, 'companion')
                 marker = output/'.sakura-unity-package.json'
                 state = json.loads(marker.read_text())

@@ -1,0 +1,40 @@
+name: Package Sakura macOS test installers
+
+on:
+  workflow_dispatch:
+    inputs:
+      players_sha256:
+        description: SHA-256 of the trusted ZIP containing both macOS .app bundles
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - name: Package Companion and VTuber
+        env:
+          PLAYERS_URL: ${{ secrets.MACOS_PLAYERS_URL }}
+          PLAYERS_SHA256: ${{ inputs.players_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "${PLAYERS_URL:-}" == https://* && "$PLAYERS_SHA256" =~ ^[[:xdigit:]]{64}$ ]]
+          zip="$RUNNER_TEMP/sakura-macos.zip"
+          curl --silent --fail --location --proto '=https' --proto-redir '=https' --retry 2 --output "$zip" "$PLAYERS_URL"
+          printf '%s  %s\n' "$PLAYERS_SHA256" "$zip" | shasum --algorithm 256 --check
+          players="$RUNNER_TEMP/sakura-macos"
+          mkdir "$players"
+          ditto -x -k "$zip" "$players"
+          for edition in Companion VTuber; do
+            bash Tools/package_macos.sh "$players/Sakura $edition.app" "$RUNNER_TEMP/dmg/Sakura-$edition-macOS.dmg"
+          done
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Sakura-macOS-Test-Installers
+          path: ${{ runner.temp }}/dmg/*.dmg
+          if-no-files-found: error

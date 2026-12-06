@@ -1,0 +1,66 @@
+name: Sakura iOS build
+
+on:
+  workflow_dispatch:
+    inputs:
+      export_sha256:
+        description: SHA-256 of the trusted Unity Xcode export ZIP
+        required: true
+        type: string
+      upload_testflight:
+        description: Sign and upload to App Store Connect
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - name: Download and verify the Unity Xcode export
+        env:
+          IOS_PROJECT: ${{ runner.temp }}/sakura-ios
+          IOS_OUTPUT: ${{ runner.temp }}/sakura-ios-build
+          IOS_EXPORT_URL: ${{ secrets.IOS_EXPORT_URL }}
+          IOS_EXPORT_SHA256: ${{ inputs.export_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "${IOS_EXPORT_URL:-}" == https://* ]] || { echo "Set the IOS_EXPORT_URL secret to a private HTTPS download URL."; exit 1; }
+          [[ "$IOS_EXPORT_SHA256" =~ ^[[:xdigit:]]{64}$ ]] || { echo "Provide the export ZIP SHA-256."; exit 1; }
+          zip="$RUNNER_TEMP/sakura-ios.zip"
+          curl --silent --fail --location --proto '=https' --proto-redir '=https' --retry 2 --output "$zip" "$IOS_EXPORT_URL"
+          printf '%s  %s\n' "$IOS_EXPORT_SHA256" "$zip" | shasum --algorithm 256 --check
+          mkdir -p "$IOS_PROJECT"
+          ditto -x -k "$zip" "$IOS_PROJECT"
+          test -f "$IOS_PROJECT/Unity-iPhone.xcodeproj/project.pbxproj"
+          test -f "$IOS_PROJECT/Libraries/Plugins/iOS/SakuraFaceTracking.mm"
+          test -f "$IOS_PROJECT/Unity-iPhone/Images.xcassets/AppIcon.appiconset/Icon-AppStore-1024.png"
+          if ! find "$IOS_PROJECT/Libraries" -name libmmd_runtime_ffi.a -print -quit | grep -q .; then
+            echo "The Xcode export is missing its native PMX archive. Stage the Apple PMX plugins in Unity and export again."
+            exit 1
+          fi
+          printf 'IOS_PROJECT=%s\nIOS_OUTPUT=%s\n' "$IOS_PROJECT" "$IOS_OUTPUT" >> "$GITHUB_ENV"
+      - name: Build a test IPA for free sideloading
+        if: ${{ !inputs.upload_testflight }}
+        run: bash Tools/ios_build.sh ipa
+      - uses: actions/upload-artifact@v6
+        if: ${{ !inputs.upload_testflight }}
+        with:
+          name: Sakura-Mobile-iOS-Unsigned
+          path: ${{ env.IOS_OUTPUT }}/export/Sakura-Mobile-iOS-Unsigned.ipa
+          if-no-files-found: error
+      - name: Sign and upload to TestFlight
+        if: ${{ inputs.upload_testflight }}
+        env:
+          IOS_TEAM_ID: ${{ vars.IOS_TEAM_ID }}
+          IOS_SIGNING_P12: ${{ secrets.IOS_SIGNING_P12 }}
+          IOS_SIGNING_PASSWORD: ${{ secrets.IOS_SIGNING_PASSWORD }}
+          IOS_PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: bash Tools/ios_build.sh testflight

@@ -1,0 +1,49 @@
+name: Build Linux MMD plugin
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build and check Linux x64 PMX library
+        run: |
+          set -euo pipefail
+          revision=7c626636ef75dfeca4d32771d1eebccc15441615
+          source="$RUNNER_TEMP/mmd-anim"
+          git init -q "$source"
+          git -C "$source" fetch -q --depth=1 https://github.com/yohawing/mmd-anim.git "$revision"
+          git -C "$source" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$source" rev-parse HEAD)" = "$revision"
+          rustup toolchain install 1.90.0 --profile minimal
+          cargo +1.90.0 rustc --manifest-path "$source/Cargo.toml" --locked --release -p mmd-anim-ffi --crate-type cdylib
+          plugins="$RUNNER_TEMP/mmd-plugins/Linux/x86_64"
+          mkdir -p "$plugins"
+          cp "$source/target/release/libmmd_runtime_ffi.so" "$plugins/"
+          cp Tools/mmd_linux.so.meta "$plugins/libmmd_runtime_ffi.so.meta"
+          python3 - "$plugins/libmmd_runtime_ffi.so" <<'PY'
+          import ctypes
+          import pathlib
+          import re
+          import sys
+
+          runtime = ctypes.CDLL(sys.argv[1])
+          assert runtime.mmd_runtime_abi_version() == 3
+          assert runtime.mmd_runtime_feature_flags() & (1 << 1), "Bullet physics missing"
+          source = pathlib.Path("Packages/com.yohawing.mmd-loader/Runtime/Native/MmdRuntimeFfiMethods.cs")
+          exports = re.findall(r'EntryPoint = "(mmd_runtime_\w+)"', source.read_text(encoding="utf-8-sig"))
+          assert exports
+          for symbol in exports:
+              getattr(runtime, symbol)
+          PY
+      - uses: actions/upload-artifact@v6
+        with:
+          name: mmd-linux-plugins
+          path: ${{ runner.temp }}/mmd-plugins/
+          if-no-files-found: error

@@ -9,9 +9,20 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import shutil
+import subprocess
 import sys
 import tempfile
 import zipfile
+
+
+def unity_version():
+    project_settings = Path(__file__).resolve().parents[1] / 'ProjectSettings' / 'ProjectSettings.asset'
+    for line in project_settings.read_text(encoding='utf-8').splitlines():
+        if line.startswith('  bundleVersion: '):
+            version = line.removeprefix('  bundleVersion: ').strip()
+            if version:
+                return version
+    raise ValueError('Unity ProjectSettings must specify a bundleVersion.')
 
 
 def safe_target(root, name):
@@ -127,18 +138,38 @@ def tkinter_runtime_files(python_home):
     return files
 
 
-def records(source, player, builder):
-    yield from builder.app_files()
-    yield from builder.editor_files(source/'tools/pmx-editor')
+def portable_tk_records(source):
+    runtime = source / 'runtime'
+    libraries = ('_tkinter.pyd', 'tcl86t.dll', 'tk86t.dll', 'zlib1.dll')
+    if not all((runtime / name).is_file() for name in (*libraries[:3], 'python312.dll',
+                'tcl/tcl8.6/init.tcl', 'tcl/tk8.6/tk.tcl', 'Lib/site-packages/tkinter/__init__.py')):
+        return {}
+    files = [runtime / name for name in libraries if (runtime / name).is_file()]
+    for root in ('tcl', 'Lib/site-packages/tkinter'):
+        files.extend(path for path in (runtime / root).rglob('*')
+                     if path.is_file() and '__pycache__' not in path.parts)
+    return {'Sakura/runtime/' + file.relative_to(runtime).as_posix(): file for file in files}
+
+
+def player_records(player):
     for file in player.rglob('*'):
         if not file.is_file():
             continue
         relative = file.relative_to(player)
         if any('DoNotShip' in part or 'DontShip' in part for part in relative.parts) or relative.name == 'TEST-BUILD.txt':
             continue
+        tracking = ('Tools', 'SakuraTracking-venv')
+        if relative.parts[:2] == tracking and relative.parts[2:4] != ('Lib', 'site-packages'):
+            continue
         if relative.parts[0] == 'Sakura':
             raise ValueError('Choose a clean Unity build, not a previously packaged install.')
         yield file, relative.as_posix()
+
+
+def records(source, player, builder):
+    yield from builder.app_files()
+    yield from builder.editor_files(source/'tools/pmx-editor')
+    yield from player_records(player)
     packages = source/'venv/Lib/site-packages'
     for file in packages.rglob('*'):
         if not file.is_file():
@@ -151,7 +182,14 @@ def records(source, player, builder):
         if file.suffix.lower() in ('.pyc', '.pmx', '.vrm', '.gguf', '.safetensors', '.pth'):
             continue
         yield file, 'Sakura/runtime/Lib/site-packages/' + relative.as_posix()
-    # The embeddable Python distribution omits Tk; native import dialogs use it.
+    # The embeddable Python distribution omits Tk. Use the matching portable
+    # bundle, or require the same Python minor version as the embedded runtime.
+    portable = portable_tk_records(source)
+    if portable:
+        yield from ((file, name) for name, file in portable.items())
+        return
+    if sys.version_info[:2] != (3, 12):
+        raise ValueError('Run Windows packaging with Python 3.12 and Tcl/Tk installed.')
     python_home = Path(sys.base_prefix)
     yield from tkinter_runtime_files(python_home)
     for folder, destination in ((python_home/'Lib/tkinter', 'Sakura/runtime/Lib/site-packages/tkinter'), (python_home/'tcl', 'Sakura/runtime/tcl')):
@@ -160,11 +198,46 @@ def records(source, player, builder):
                 yield file, destination + '/' + file.relative_to(folder).as_posix()
 
 
-def stage(source, player, output, edition, dry_run=False):
+def backend_from_package(source, payload):
+    marker = safe_target(payload, '.sakura-unity-package.json')
+    manifest = json.loads(marker.read_text(encoding='utf-8'))
+    if not isinstance(manifest, dict):
+        raise ValueError('The previous package has an invalid manifest.')
+    names = manifest.get('files')
+    if manifest.get('format') != 1 or not isinstance(names, list) or any(
+            not isinstance(name, str) or not managed_name(name) for name in names):
+        raise ValueError('Choose a previous Sakura Unity package with a valid application manifest.')
+    required = {'Sakura/app.py', 'Sakura/runtime/python.exe'}
+    if not required.issubset(names):
+        raise ValueError('The previous package lacks a complete backend runtime.')
+
+    portable = portable_tk_records(source)
+    for name in names:
+        if name in portable:
+            continue
+        if not name.startswith('Sakura/') or name in ('Sakura/product.json', 'Sakura/runtime/python312._pth'):
+            continue
+        prior = safe_target(payload, name)
+        relative = PurePosixPath(name).relative_to('Sakura')
+        current = source.joinpath(*relative.parts)
+        updated_code = len(relative.parts) == 1 and relative.suffix == '.py' and current.is_file()
+        yield current if updated_code else prior, name
+    yield from ((file, name) for name, file in portable.items())
+    for module in ('agent_computer_use.py', 'booking_workflow.py', 'token_budget_check.py', 'mobile_desktop.py'):
+        name = f'Sakura/{module}'
+        if name not in names and (source / module).is_file():
+            yield source / module, name
+
+
+def stage(source, player, output, edition, dry_run=False, *, backend_payload=None):
     source, player, output = map(lambda value: Path(value).resolve(), (source, player, output))
     executable = 'Sakura VTuber.exe' if edition == 'vtuber' else 'Sakura Companion.exe'
     if not (player/executable).is_file() or not (player/'Tools/backend_bridge.py').is_file():
         raise ValueError('Build this Unity edition before packaging it.')
+    if (player/'Tools/unity_tracking_worker.py').is_file():
+        tracking = player/'Tools/SakuraTracking-venv/Lib/site-packages/mediapipe'
+        if not (tracking/'__init__.py').is_file():
+            raise FileNotFoundError('Build the Windows player with MediaPipe tracking packages before packaging.')
     if source == output or source in output.parents or player == output or player in output.parents:
         raise ValueError('Package output must be outside the source and clean player folders.')
     marker = safe_target(output, '.sakura-unity-package.json')
@@ -185,17 +258,29 @@ def stage(source, player, output, edition, dry_run=False):
             raise ValueError('Existing package manifest is invalid; refusing to modify this folder.')
         for name in old_names:
             safe_target(output, name)
-    builder = load_builder(source)
-    files = list(records(source, player, builder))
+    if backend_payload:
+        backend_payload = Path(backend_payload).resolve()
+        if backend_payload == output or backend_payload in output.parents:
+            raise ValueError('Package output must be outside the previous package.')
+        files = [*backend_from_package(source, backend_payload), *player_records(player)]
+        defaults = {'computer_control_enabled': False, 'screen_enabled': False, 'screen_reactions_enabled': False}
+    else:
+        builder = load_builder(source)
+        files = list(records(source, player, builder))
+        defaults = builder.DEFAULTS
     blocked = ('Sakura/settings.json', 'Sakura/models/', 'Sakura/voices/', 'Sakura/desktop-profile/', 'Sakura/llm-models/')
     for file, name in files:
         safe_target(output, name)
         if name.startswith(blocked) or file.is_symlink() or getattr(file, 'is_junction', lambda: False)():
             raise ValueError('Personal data or linked input cannot be packaged.')
+        if not file.is_file():
+            raise FileNotFoundError(file)
     runtime_path = source/'tools/packaging-cache/python-3.12.10-embed-amd64.zip'
-    with zipfile.ZipFile(runtime_path) as runtime:
-        runtime_files = [(name, 'Sakura/runtime/' + name) for name in runtime.namelist()
-                         if name != 'python312._pth' and not name.endswith('/')]
+    runtime_files = []
+    if not backend_payload:
+        with zipfile.ZipFile(runtime_path) as runtime:
+            runtime_files = [(name, 'Sakura/runtime/' + name) for name in runtime.namelist()
+                            if name != 'python312._pth' and not name.endswith('/')]
     for _, target in runtime_files:
         safe_target(output, target)
     destinations = ([name for _, name in files] + [target for _, target in runtime_files]
@@ -204,33 +289,37 @@ def stage(source, player, output, edition, dry_run=False):
         raise ValueError('Duplicate package destinations.')
     new_names = set(destinations)
     if dry_run:
-        with zipfile.ZipFile(runtime_path) as runtime:
-            runtime_bytes = sum(item.file_size for item in runtime.infolist() if item.filename in {name for name, _ in runtime_files})
+        runtime_bytes = 0
+        if runtime_files:
+            with zipfile.ZipFile(runtime_path) as runtime:
+                runtime_names = {name for name, _ in runtime_files}
+                runtime_bytes = sum(item.file_size for item in runtime.infolist() if item.filename in runtime_names)
         return {'files': len(new_names), 'bytes': sum(file.stat().st_size for file, _ in files) + runtime_bytes,
                 'output': str(output)}
     output.mkdir(parents=True, exist_ok=True)
     for file, name in files:
         target = safe_target(output, name)
         atomic_copy(file, target)
-    with zipfile.ZipFile(runtime_path) as runtime:
-        for name, destination in runtime_files:
-            target = safe_target(output, destination)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with runtime.open(name) as incoming:
-                with tempfile.NamedTemporaryFile(dir=target.parent, prefix='.sakura-update-', delete=False) as outgoing:
-                    temporary_path = Path(outgoing.name)
-                    shutil.copyfileobj(incoming, outgoing)
-            try:
-                os.replace(temporary_path, target)
-            finally:
-                temporary_path.unlink(missing_ok=True)
+    if runtime_files:
+        with zipfile.ZipFile(runtime_path) as runtime:
+            for name, destination in runtime_files:
+                target = safe_target(output, destination)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with runtime.open(name) as incoming:
+                    with tempfile.NamedTemporaryFile(dir=target.parent, prefix='.sakura-update-', delete=False) as outgoing:
+                        temporary_path = Path(outgoing.name)
+                        shutil.copyfileobj(incoming, outgoing)
+                try:
+                    os.replace(temporary_path, target)
+                finally:
+                    temporary_path.unlink(missing_ok=True)
     try:
         with settings.open('x', encoding='utf-8') as stream:
-            json.dump(dict(builder.DEFAULTS, vtuber_tracking_only=edition == 'vtuber'), stream, indent=2)
+            json.dump(dict(defaults, vtuber_tracking_only=edition == 'vtuber'), stream, indent=2)
     except FileExistsError:
         pass
-    atomic_write(runtime_config, b'python312.zip\n.\nLib/site-packages\n..\nimport site\n')
-    atomic_write(product, json.dumps({'edition': edition, 'display_name': executable[:-4], 'version': '2.2'}).encode('utf-8'))
+    atomic_write(runtime_config, b'python312.zip\n.\nLib/site-packages\nLib/site-packages/win32\nLib/site-packages/win32/lib\n..\nimport site\n')
+    atomic_write(product, json.dumps({'edition': edition, 'display_name': executable[:-4], 'version': unity_version()}).encode('utf-8'))
     cleanup_stale(output, old_names, new_names)
     atomic_write(marker, json.dumps({**identity, 'files': sorted(new_names)}, separators=(',', ':')).encode('utf-8'))
     return {'files': len(files), 'output': str(output), 'edition': edition}
@@ -243,5 +332,12 @@ if __name__ == '__main__':
     parser.add_argument('--output', required=True)
     parser.add_argument('--edition', choices=('companion', 'vtuber'), required=True)
     parser.add_argument('--dry-run', action='store_true')
+    parser.add_argument('--backend-payload', help='Reuse the managed backend files from a previous clean package.')
     args = parser.parse_args()
-    print(json.dumps(stage(args.source, args.player, args.output, args.edition, args.dry_run)))
+    result = stage(args.source, args.player, args.output, args.edition, args.dry_run,
+                   backend_payload=args.backend_payload)
+    if os.name == 'nt' and not args.dry_run:
+        python = Path(args.output).resolve() / 'Sakura/runtime/python.exe'
+        subprocess.run([str(python), '-I', '-c', 'import tkinter; tkinter.Tcl()'],
+                       check=True, timeout=30)
+    print(json.dumps(result))

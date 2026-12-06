@@ -9,7 +9,7 @@ TOOLS = ROOT / "Tools"
 CSHARP = ROOT / "Assets" / "Sakura" / "Runtime"
 
 # Routes registered by the Unity bridge itself.
-BRIDGE_MODULES = [TOOLS / "backend_bridge.py", TOOLS / "unity_tracking_api.py"]
+BRIDGE_MODULES = [TOOLS / "backend_bridge.py", TOOLS / "unity_tracking_api.py", TOOLS / "unity_obs_api.py"]
 
 # The bridge serves the existing Sakura router. Scan the source modules that
 # register HTTP routes; these are top-level modules, never venvs or vendored
@@ -63,7 +63,6 @@ PARAM = re.compile(r"\{[^}]+\}")
 def source_folder():
     candidates = [
         os.environ.get("SAKURA_EDITOR_SOURCE"),
-        r"F:\AI\assistant\Sakura",
         str(ROOT.parent / "Sakura"),
     ]
     for candidate in candidates:

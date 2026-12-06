@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -11,11 +12,63 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.request import urlopen
 import xml.etree.ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_ASSEMBLY = "Sakura.EditModeTests"
+# UniVRM v0.131.4, matching the embedded com.vrmc.vrm package.
+UNIVRM_FIXTURE_URL = (
+    "https://raw.githubusercontent.com/vrm-c/UniVRM/"
+    "efd20f62f1bf0ac3fcc34de1e497324c5197d146/Tests/Models"
+)
+UNIVRM_FIXTURES = {
+    "Alicia_vrm-0.51/AliciaSolid_vrm-0.51.vrm":
+        "237bb02efadf8c13a114af91dd8e860173081457dee87017e51011c448d05dc2",
+    "Materials/EmissionMigration_v0.106.0.vrm":
+        "33d34e83f87ad8ecf60c9db6723dc7324ba86785934cedca5b9ae76dae6fdd84",
+    "Materials/EmissionMigration_v0.107.0.vrm":
+        "6c0b6e3ee314ad2c2b45d1b7dfa2e79f0e1403cbd013bd2729ba3e3b44374054",
+}
+# unity-mmd-loader v0.5.1 fixtures that carry third-party model credits.
+MMD_FIXTURE_DIR = "Packages/com.yohawing.mmd-loader/Tests/Fixtures/Assets"
+MMD_FIXTURE_URL = (
+    "https://raw.githubusercontent.com/yohawing/unity-mmd-loader/"
+    "8928de9076c79df6dc1263f990725785c245d581/"
+    + MMD_FIXTURE_DIR.replace("Packages/", "packages/", 1)
+)
+MMD_FIXTURES = {
+    "test_basic_bone.pmx": "1bcf48129d90e8439e7413d7d7b4acfe8505aaa1dd5625a2db6880646f3b9423",
+    "test_hair_physics.pmx": "f4e62dac932f3980a8520565b7cbe9078ce68ea04de39896624072cf65987ad3",
+    "test_semi_basic_bone.pmx": "376dafd4e8e8b5d225e36f7453cacebfd857a56d123469e1502ee7525bbed1ba",
+}
+
+
+def prepare_unity_fixtures() -> None:
+    prepare_fixture_files(UNIVRM_FIXTURE_URL, ROOT / "Tests" / "Models", UNIVRM_FIXTURES)
+    prepare_fixture_files(MMD_FIXTURE_URL, ROOT / MMD_FIXTURE_DIR, MMD_FIXTURES)
+
+
+def prepare_fixture_files(source_url: str, destination: Path, fixtures: dict[str, str]) -> None:
+    for relative_path, expected_hash in fixtures.items():
+        fixture = destination / relative_path
+        if fixture.exists():
+            if hashlib.sha256(fixture.read_bytes()).hexdigest() != expected_hash:
+                raise OSError(f"Unexpected Unity fixture checksum at {fixture}")
+            continue
+
+        print(f"Downloading Unity test fixture {relative_path}", flush=True)
+        with urlopen(f"{source_url}/{relative_path}", timeout=30) as response:
+            data = response.read()
+        if hashlib.sha256(data).hexdigest() != expected_hash:
+            raise OSError(f"Unexpected checksum for downloaded Unity fixture {relative_path}")
+
+        fixture.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=fixture.parent) as staging:
+            download = Path(staging) / fixture.name
+            download.write_bytes(data)
+            download.replace(fixture)
 
 
 def project_version() -> str | None:
@@ -69,7 +122,10 @@ def unity_result(xml_path: Path) -> tuple[bool, str]:
     passed = int(root.get("passed", "0"))
     result = root.get("result", "")
     summary = f"{passed} passed, {failed} failed, {errors} errors, {skipped} skipped, {total} total (result {result})"
-    return total > 0 and failed == 0 and errors == 0 and result.startswith("Passed"), summary
+    # Unity can report Skipped:Ignored at the root when some assemblies contain
+    # optional tests. The run must still have executed and passed real tests.
+    completed = result.startswith("Passed") or result == "Skipped:Ignored"
+    return passed > 0 and passed + skipped == total and failed == 0 and errors == 0 and completed, summary
 
 
 def run_unity_tests(unity: Path, assembly: str | None, unity_filter: str | None, timeout: float) -> bool:
@@ -140,12 +196,19 @@ def main() -> int:
             )
             checks.append(("Unity EditMode tests", False))
         else:
-            checks.append(("Unity EditMode tests", run_unity_tests(
-                unity,
-                None if args.all_unity or args.unity_filter else args.unity_assembly,
-                args.unity_filter,
-                args.timeout,
-            )))
+            try:
+                if args.all_unity:
+                    prepare_unity_fixtures()
+            except OSError as error:
+                print(f"Could not prepare Unity test fixtures: {error}", file=sys.stderr)
+                checks.append(("Unity EditMode tests", False))
+            else:
+                checks.append(("Unity EditMode tests", run_unity_tests(
+                    unity,
+                    None if args.all_unity or args.unity_filter else args.unity_assembly,
+                    args.unity_filter,
+                    args.timeout,
+                )))
 
     print("\n== Verification summary ==")
     for name, passed in checks:

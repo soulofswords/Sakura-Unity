@@ -7,26 +7,31 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import threading
 
 
+def tracking_packages():
+    packages = Path(__file__).resolve().with_name('SakuraTracking-venv') / 'Lib' / 'site-packages'
+    return packages if (packages / 'mediapipe').is_dir() else None
+
+
 def resolve_python(python=None):
-    """Prefer the runtime bundled next to this script, then the local dev venv."""
-    if python:
-        return Path(python)
-    configured = os.environ.get('SAKURA_TRACKING_PYTHON')
+    """Prefer an override, then the app's portable Python for bundled packages."""
+    configured = python or os.environ.get('SAKURA_TRACKING_PYTHON')
     if configured:
         return Path(configured)
-    bundled = Path(__file__).resolve().with_name('SakuraTracking-venv') / 'Scripts' / 'python.exe'
-    if bundled.is_file():
-        return bundled
-    return Path('F:/AI/assistant/SakuraTracking-venv/Scripts/python.exe')
+    if tracking_packages() is not None:
+        return Path(sys.executable)
+    return Path(__file__).resolve().parents[2] / 'SakuraTracking-venv' / 'Scripts' / 'python.exe'
 
 
 class TrackingProcess:
     def __init__(self, source, python=None):
         self.source = Path(source)
-        self.python = resolve_python(python)
+        configured = python or os.environ.get('SAKURA_TRACKING_PYTHON')
+        self.python = resolve_python(configured)
+        self.packages = None if configured else tracking_packages()
         self.process = None
         self.lock = threading.RLock()
         self.reader = ThreadPoolExecutor(max_workers=1, thread_name_prefix='SakuraTrackingReader')
@@ -55,7 +60,10 @@ class TrackingProcess:
             models = self.source / 'static' / 'vendor' / 'tracking'
             if not all((models / name).is_file() for name in ('face_landmarker.task', 'hand_landmarker.task', 'pose_landmarker_lite.task')):
                 raise RuntimeError('The existing Sakura local tracking models are missing.')
-            self.process = subprocess.Popen([str(self.python), '-u', str(Path(__file__).with_name('unity_tracking_worker.py')), '--models', str(models)],
+            command = [str(self.python), '-u', str(Path(__file__).with_name('unity_tracking_worker.py')), '--models', str(models)]
+            if self.packages is not None:
+                command.extend(['--packages', str(self.packages)])
+            self.process = subprocess.Popen(command,
                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             try:

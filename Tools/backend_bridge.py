@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import stat
 import sys
 import threading
 import time
@@ -22,26 +23,81 @@ def validate_source(value):
     return source
 
 
-def read_catalog(source):
-    models = source / 'models'
+LINKED_PMX_PREFIX = '@linked-pmx/'
+
+
+def linked_pmx_library(source):
+    try:
+        linked = Path((source / 'linked-pmx-library.txt').read_text(encoding='utf-8-sig').strip())
+        if linked.is_absolute() and not str(linked).startswith(('\\\\', '//')) and linked.is_dir():
+            if linked == linked.resolve():
+                return linked
+    except (OSError, ValueError, RuntimeError):
+        pass  # A disconnected or invalid optional library must not hide installed models.
+    return None
+
+
+def walk_linked_windows_library(root):
+    pending = [root]
+    while pending:
+        directory = pending.pop()
+        folders = []
+        files = []
+        try:
+            with os.scandir(directory) as items:
+                for entry in items:
+                    if entry.name.startswith(('.', '._')) or entry.name == '__MACOSX':
+                        continue
+                    try:
+                        metadata = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if metadata.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                        continue
+                    if stat.S_ISDIR(metadata.st_mode):
+                        folders.append(Path(entry.path))
+                    elif stat.S_ISREG(metadata.st_mode) and entry.name.lower().endswith('.pmx'):
+                        files.append(entry.name)
+        except OSError:
+            continue
+        # Windows directory entries already report links and junctions without resolving each file.
+        pending.extend(sorted(folders, key=lambda path: path.name, reverse=True))
+        yield directory, [], files
+
+
+def read_catalog(source, on_progress=None):
     entries = []
-    if not models.is_dir():
-        return entries
-    for root, folders, files in os.walk(models, followlinks=False):
-        folders[:] = sorted(name for name in folders if not name.startswith('.') and name != '__MACOSX')
-        for name in sorted(files):
-            kind = ('Live2D' if name.lower().endswith('.model3.json') else
-                    'PMX' if name.lower().endswith('.pmx') else
-                    'VRM' if name.lower().endswith('.vrm') else None)
-            if kind and not name.startswith('._'):
-                path = Path(root) / name
-                # Directory links outside the model library are never exposed.
-                if not path.resolve().is_relative_to(models.resolve()):
+    locations = [(source / 'models', '')]
+    linked = linked_pmx_library(source)
+    if linked is not None:
+        locations.append((linked, LINKED_PMX_PREFIX))
+    for models, prefix in locations:
+        base = models.resolve()
+        checked_walk = bool(prefix) and os.name == 'nt'
+        walk = walk_linked_windows_library(base) if checked_walk else os.walk(models, followlinks=False)
+        for root, folders, files in walk:
+            if on_progress is not None:
+                on_progress()
+            folders[:] = sorted(name for name in folders if not name.startswith('.') and name != '__MACOSX'
+                                and (prefix or name != '@linked-pmx'))
+            for name in sorted(files):
+                kind = ('Live2D' if name.lower().endswith('.model3.json') else
+                        'PMX' if name.lower().endswith('.pmx') else
+                        'VRM' if name.lower().endswith('.vrm') else None)
+                if not kind or (prefix and kind != 'PMX') or name.startswith('._'):
                     continue
+                path = Path(root) / name
+                if not checked_walk:
+                    resolved = path.resolve()
+                    if not resolved.is_relative_to(base) or (prefix and resolved != path):
+                        continue
                 relative = path.relative_to(models)
+                section = relative.parts if prefix or len(relative.parts) < 2 else relative.parts[1:]
+                if kind == 'PMX' and (section[0].casefold() in {'stage', 'stages', 'tools & props', 'tools and props'}
+                                      or (path.name.casefold() == 'parallax joints.pmx' and 'fx' in {part.casefold() for part in section[:-1]})):
+                    continue
                 label = path.stem if len(relative.parts) <= 2 else path.parent.name
-                entries.append({'name': label, 'path': relative.as_posix(),
-                                'format': kind})
+                entries.append({'name': label, 'path': prefix + relative.as_posix(), 'format': kind})
     return entries
 
 
@@ -49,46 +105,47 @@ def package_files(selection, max_bytes, max_files):
     """Read a selected package with the same bounds as the existing importer."""
     import stat
     selection = Path(selection)
-    def linked(path):
-        return path.is_symlink() or getattr(path, 'is_junction', lambda: False)()
+    def checked_stat(path):
+        info = path.lstat()
+        if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ValueError('Model imports cannot include symbolic links or junctions.')
+        return info
 
-    if linked(selection):
-        raise ValueError('Model imports cannot include symbolic links or junctions.')
-    root = selection if selection.is_dir() else selection.parent
-    files = selection.rglob('*') if selection.is_dir() else [selection]
+    selected = checked_stat(selection)
+    directory = stat.S_ISDIR(selected.st_mode)
+    root = selection if directory else selection.parent
+    files = selection.rglob('*') if directory else [selection]
     total = count = 0
     for file in files:
-        # Path.is_junction() is only available on newer Python versions.
-        # Keep the importer compatible with the bundled Python runtime.
-        if linked(file):
-            raise ValueError('Model imports cannot include symbolic links or junctions.')
-        if not file.is_file():
+        info = checked_stat(file) if directory else selected
+        if not stat.S_ISREG(info.st_mode):
             continue
-        if getattr(file.stat(), 'st_file_attributes', 0) & getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0):
-            raise ValueError('Model imports cannot include linked files.')
         count += 1
-        if count > max_files or file.stat().st_size > max_bytes - total:
+        if count > max_files or info.st_size > max_bytes - total:
             raise ValueError('Model packages must be under 512 MB and 5,000 files.')
         with file.open('rb') as stream:
             content = stream.read(max_bytes - total + 1)
         total += len(content)
         if total > max_bytes:
             raise ValueError('Model packages must be under 512 MB and 5,000 files.')
-        if len(content) != file.stat().st_size:
+        if len(content) != info.st_size or len(content) != checked_stat(file).st_size:
             raise ValueError('A model file changed during import. Try again after copying finishes.')
         yield file.relative_to(root).as_posix(), content
 
 
-def import_selected(source, kind, selection=None):
+def import_selected(source, kind, selection=None, asset_kind='character'):
     if kind not in ('pmx', 'vrm', 'live2d'):
         raise ValueError('Choose PMX, VRM or Live2D.')
     if selection is None:
-        import tkinter
-        from tkinter import filedialog
         # Like the web desktop picker, start in the designated models/<format> folder.
         start = source / 'models' / kind
         start.mkdir(parents=True, exist_ok=True)
-        window = tkinter.Tk()
+        try:
+            import tkinter
+            from tkinter import filedialog
+            window = tkinter.Tk()
+        except (ImportError, OSError) as exc:
+            raise RuntimeError('The Windows model picker could not start. Repair the Sakura installation and try again.') from exc
         window.withdraw()
         window.attributes('-topmost', True)
         try:
@@ -100,7 +157,7 @@ def import_selected(source, kind, selection=None):
         return {'cancelled': True}
     sys.path.insert(0, str(source))
     from model_import import import_package, MAX_BYTES, MAX_FILES
-    return import_package(source / 'models', package_files(selection, MAX_BYTES, MAX_FILES), kind)
+    return import_package(source / 'models', package_files(selection, MAX_BYTES, MAX_FILES), kind, asset_kind=asset_kind)
 
 
 def install_unity_lifecycle(module, source=None):
@@ -108,13 +165,17 @@ def install_unity_lifecycle(module, source=None):
     service_context = None
     original_lifetime = module.app.router.lifespan_context
     service_lock = asyncio.Lock()
-    speech_warm = None
     mode = 'VTuber' if getattr(module, 'EDITION', 'companion') == 'vtuber' else 'Companion'
     revision = 0
     screen_enabled = False
+    translation_enabled = False
+    translation_revision = 0
+    translation_frames = TranslationFrames()
+    translation_lock = asyncio.Lock()
     game_enabled = False
     tracked_game = None
     wake_service = None
+    meetings = None
     from starlette.responses import JSONResponse
     from starlette.requests import Request
 
@@ -123,6 +184,8 @@ def install_unity_lifecycle(module, source=None):
         try:
             yield
         finally:
+            if meetings is not None:
+                meetings.stop()
             if wake_service is not None:
                 await asyncio.to_thread(wake_service.close)
             async with service_lock:
@@ -163,13 +226,13 @@ def install_unity_lifecycle(module, source=None):
         """
         language_model = getattr(module, 'llm', None)
         if language_model is None:
-            return {'messages': []}
+            return {'messages': [], 'ready': False}
         try:
             limit = max(1, min(int(limit), 40))
             with language_model._lock:
                 items = language_model._dialogue_tail()[-limit:]
         except Exception:
-            return {'messages': []}
+            return {'messages': [], 'ready': False}
         return {'messages': [
             {'role': item['role'], 'text': item['content'][:4000]}
             for item in items
@@ -201,7 +264,7 @@ def install_unity_lifecycle(module, source=None):
 
     @module.app.post('/api/unity/mode')
     async def set_mode(payload: dict):
-        nonlocal mode, revision, screen_enabled, game_enabled
+        nonlocal mode, revision, screen_enabled, game_enabled, translation_enabled
         requested, sequence = payload.get('mode'), payload.get('revision')
         if requested not in ('Companion', 'VTuber', 'Agent') or type(sequence) is not int or sequence < 1:
             return JSONResponse({'error': 'Choose a valid mode and revision.'}, 400)
@@ -210,6 +273,10 @@ def install_unity_lifecycle(module, source=None):
         async with service_lock:
             if sequence <= revision:
                 return {'ok': True, 'mode': mode, 'stale': True}
+            if (requested == mode and service_context is not None
+                    and getattr(module.app.state, 'tracking_only', False) == (requested == 'VTuber')):
+                revision = sequence
+                return {'ok': True, 'mode': mode, 'tracking_only': mode == 'VTuber'}
             revision = sequence
             if service_context is not None:
                 result = await module.set_tracking_mode({'enabled': requested == 'VTuber'})
@@ -219,8 +286,11 @@ def install_unity_lifecycle(module, source=None):
                 module.app.state.tracking_only = requested == 'VTuber'
                 module.app.state.ai_unloaded = requested == 'VTuber'
             mode = requested
+            if requested != 'Companion' and meetings is not None:
+                meetings.stop()
             if requested != 'Companion':
-                screen_enabled = game_enabled = False
+                screen_enabled = game_enabled = translation_enabled = False
+                translation_frames.reset()
             return {'ok': True, 'mode': mode, 'tracking_only': requested == 'VTuber'}
 
     @module.app.post('/api/unity/screen')
@@ -233,6 +303,63 @@ def install_unity_lifecycle(module, source=None):
         screen_enabled = payload.get('enabled', screen_enabled)
         game_enabled = payload.get('auto_game', game_enabled)
         return {'enabled': screen_enabled, 'auto_game': game_enabled}
+
+    @module.app.post('/api/unity/screen/translation')
+    async def set_translation(payload: dict):
+        nonlocal translation_enabled, translation_revision
+        from personal_features import features
+        enabled, requested = payload.get('enabled'), payload.get('revision')
+        if type(enabled) is not bool or type(requested) is not int or requested < 1:
+            return JSONResponse({'error': 'Choose a valid translation state.'}, 400)
+        if enabled and (mode != 'Companion' or getattr(module, 'EDITION', 'companion') != 'companion' or features().guest()):
+            return JSONResponse({'error': 'Screen translation requires Companion mode.'}, 409)
+        if requested >= translation_revision:
+            translation_revision = requested
+            translation_enabled = enabled
+            translation_frames.reset()
+        return {'enabled':translation_enabled}
+
+    @module.app.get('/api/unity/screen/translation')
+    async def translate_view():
+        import time
+        from personal_features import features
+        if mode != 'Companion' or not translation_enabled or features().guest():
+            return JSONResponse({'error':'Turn on screen translation in Companion first.'}, 409)
+        if translation_lock.locked():
+            return {'state':'translating'}
+        async with translation_lock:
+            active_revision = translation_revision
+            def current():
+                return translation_enabled and mode == 'Companion' and active_revision == translation_revision
+            frame = await asyncio.to_thread(translation_capture)
+            if not current():
+                return {'state':'stopped'}
+            if frame is None:
+                return JSONResponse({'error':'Sakura could not capture the primary display.'}, 503)
+            signature = frame.convert('L').resize((64, 64)).tobytes()
+            state = translation_frames.observe(signature, time.monotonic())
+            if state != 'translate':
+                return {'state':state}
+            vision = getattr(module, 'llm', None)
+            if vision is None or (vision.native_camera_model() is None and not (await asyncio.to_thread(module.get_vision_status))['ready']):
+                return JSONResponse({'error':'Select and load a vision-capable AI model, then restart translation.'}, 503)
+            if not current():
+                return {'state':'stopped'}
+            try:
+                translated = await asyncio.to_thread(vision.translate_screen, encode_desktop_image(frame))
+            except Exception:
+                return JSONResponse({'error':'The selected vision model could not translate this view.'}, 502)
+            if not current():
+                return {'state':'stopped'}
+            if not isinstance(translated, str) or not translated.strip():
+                return JSONResponse({'error':'The vision model returned an empty translation.'}, 502)
+            latest = await asyncio.to_thread(translation_capture)
+            if not current():
+                return {'state':'stopped'}
+            if latest is None or not TranslationFrames.similar(signature, latest.convert('L').resize((64, 64)).tobytes()):
+                return {'state':'settling'}
+            translation_frames.translated(signature)
+            return {'state':'translated','text':translated.strip()[:9000]}
 
     @module.app.post('/api/unity/wake/{action}')
     async def offline_wake(action: str, payload: dict):
@@ -327,17 +454,9 @@ def install_unity_lifecycle(module, source=None):
             'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
             'X-Sakura-Preview-Frames': str(frames), 'X-Sakura-Preview-Columns': str(columns)})
 
-    def warm_speech():
-        """Build the local Kokoro engine so the first spoken reply does not pay for it."""
-        try:
-            from kokoro_speech import prepare
-            prepare()
-        except Exception:
-            pass
-
     @module.app.post('/api/unity/start-services')
     async def start_services():
-        nonlocal service_context, speech_warm
+        nonlocal service_context
         async with service_lock:
             if mode == 'VTuber':
                 return JSONResponse({'error': 'AI conversation stays off in VTuber mode.'}, 409)
@@ -354,10 +473,6 @@ def install_unity_lifecycle(module, source=None):
                     else:
                         os.environ['SAKURA_START_MODE'] = previous
                 service_context = candidate
-                # Kokoro loads its engine and voices on first use; start that now so
-                # the first spoken reply does not wait for the load.
-                if speech_warm is None or speech_warm.done():
-                    speech_warm = asyncio.create_task(asyncio.to_thread(warm_speech))
         return {'ok': True}
 
     @module.app.post('/api/unity/start-voice')
@@ -382,20 +497,192 @@ def install_unity_lifecycle(module, source=None):
                 module.stt_loader = load_stt
             return {'ok': True}
 
+    def meeting_service():
+        nonlocal meetings
+        if meetings is None:
+            from unity_meetings import Meetings
+            from functools import partial
+            from screen_audio import capture
+            meetings = Meetings(Path(module.BASE_DIR) / 'meeting-notes', partial(capture, keep_partial=True),
+                                lambda audio: module.stt.transcribe(audio))
+        return meetings
+
+    @module.app.get('/api/unity/meetings')
+    async def meeting_status(request: Request, q: str = ''):
+        from local_api_security import desktop_access_allowed
+        if not desktop_access_allowed(request):
+            return JSONResponse({'error': 'Open meeting notes from Sakura on this PC.'}, 403)
+        if mode != 'Companion':
+            return JSONResponse({'error': 'Meeting notes are available in Companion mode.'}, 409)
+        service = meeting_service()
+        result = service.status()
+        result['files'] = await asyncio.to_thread(service.library, q[:160])
+        return result
+
+    @module.app.get('/api/unity/meetings/{name}')
+    async def meeting_read(name: str, request: Request):
+        from local_api_security import desktop_access_allowed
+        if not desktop_access_allowed(request):
+            return JSONResponse({'error': 'Open meeting notes from Sakura on this PC.'}, 403)
+        if mode != 'Companion':
+            return JSONResponse({'error': 'Meeting notes are available in Companion mode.'}, 409)
+        try:
+            return await asyncio.to_thread(meeting_service().read, name)
+        except (OSError, ValueError):
+            return JSONResponse({'error': 'Meeting transcript is unavailable.'}, 404)
+
+    @module.app.post('/api/unity/meetings')
+    async def meeting_control(payload: dict, request: Request):
+        from local_api_security import desktop_access_allowed
+        if not desktop_access_allowed(request):
+            return JSONResponse({'error': 'Control the recording from Sakura on this PC.'}, 403)
+        if mode != 'Companion':
+            return JSONResponse({'error': 'Meeting notes are available in Companion mode.'}, 409)
+        action = payload.get('action')
+        if action == 'stop':
+            service = meeting_service()
+            service.stop()
+            return service.status()
+        if action != 'start' or type(payload.get('system')) is not bool or type(payload.get('microphone')) is not bool:
+            return JSONResponse({'error': 'Choose audio sources before starting.'}, 400)
+        if not payload['system'] and not payload['microphone']:
+            return JSONResponse({'error': 'Select at least one audio source.'}, 400)
+        service = meeting_service()
+        from screen_audio import sources
+        try:
+            devices = await asyncio.to_thread(sources)
+        except Exception:
+            return JSONResponse({'error': 'Windows audio devices are unavailable.'}, 503)
+        selected = [('default-output', 'Computer audio')] if payload['system'] else []
+        if payload['microphone']:
+            microphone = payload.get('device')
+            inputs = [device['id'] for device in devices if device.get('kind') == 'input']
+            if not microphone:
+                microphone = next(iter(inputs), None)
+            if not microphone or microphone not in inputs:
+                return JSONResponse({'error': 'Select an available microphone.'}, 400)
+            selected.append((microphone, 'Microphone'))
+        async with service_lock:
+            if mode != 'Companion':
+                return JSONResponse({'error': 'Meeting notes are available in Companion mode.'}, 409)
+            if service.status()['state'] != 'idle':
+                return JSONResponse({'error': 'A meeting is already active or finishing.'}, 409)
+            # Share Whisper startup with the live microphone.
+            if getattr(module, 'stt', None) is None:
+                task = getattr(module, 'stt_task', None)
+                loader = getattr(module, 'stt_loader', None)
+                if loader is None:
+                    def loader():
+                        from stt import SpeechToText
+                        module.stt = SpeechToText()
+                if task is None or task.done():
+                    task = module.stt_task = asyncio.create_task(asyncio.to_thread(loader))
+                if task is not None:
+                    try:
+                        await asyncio.shield(task)
+                    except Exception:
+                        return JSONResponse({'error': 'Could not load the local speech model.'}, 503)
+            if getattr(module, 'stt', None) is None:
+                return JSONResponse({'error': 'Speech recognition is unavailable. Check the local speech model.'}, 503)
+            try:
+                service.start(selected)
+            except (OSError, ValueError) as error:
+                return JSONResponse({'error': str(error)}, 409)
+        return service.status()
+
     module.app.router.lifespan_context = lifetime
+
+
+class TranslationFrames:
+    """Wait for a settled viewport and suppress duplicate model requests."""
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.candidate = self.previous = None
+        self.changed_at = 0.0
+
+    @staticmethod
+    def similar(first, second):
+        if first is None or second is None or len(first) != len(second):
+            return False
+        return sum(abs(left - right) > 12 for left, right in zip(first, second)) < len(first) * .012
+
+    def observe(self, signature, now):
+        if not self.similar(self.candidate, signature):
+            self.candidate, self.changed_at = signature, now
+            return "settling"
+        if self.similar(self.previous, signature):
+            return "unchanged"
+        return "translate" if now - self.changed_at >= .55 else "settling"
+
+    def translated(self, signature):
+        self.previous = signature
+
+
+def hide_companion_in_capture(image, process_id):
+    """Mask Sakura's visible window so the result panel cannot retrigger translation."""
+    import ctypes
+    from ctypes import wintypes
+    from PIL import ImageDraw
+    user = ctypes.WinDLL('user32', use_last_error=True)
+    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user.EnumWindows.argtypes = [callback, wintypes.LPARAM]
+    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user.IsWindowVisible.argtypes = user.IsIconic.argtypes = [wintypes.HWND]
+    awareness = user.SetThreadDpiAwarenessContext
+    awareness.argtypes = [wintypes.HANDLE]
+    awareness.restype = wintypes.HANDLE
+    old_context = awareness(ctypes.c_void_p(-4))
+    draw = ImageDraw.Draw(image)
+
+    @callback
+    def mask(hwnd, _):
+        pid = wintypes.DWORD()
+        user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value == process_id and user.IsWindowVisible(hwnd) and not user.IsIconic(hwnd):
+            bounds = wintypes.RECT()
+            if user.GetWindowRect(hwnd, ctypes.byref(bounds)):
+                if bounds.right > 0 and bounds.bottom > 0 and bounds.left < image.width and bounds.top < image.height:
+                    draw.rectangle((max(0, bounds.left), max(0, bounds.top),
+                                    min(image.width, bounds.right), min(image.height, bounds.bottom)), fill=(0, 0, 0))
+        return True
+
+    try:
+        user.EnumWindows(mask, 0)
+    finally:
+        if old_context:
+            awareness(old_context)
+
+
+def encode_desktop_image(image, quality=87):
+    import base64
+    import io
+    output = io.BytesIO()
+    image.save(output, format='JPEG', quality=quality)
+    return base64.b64encode(output.getvalue()).decode('ascii')
+
+
+def translation_capture():
+    from PIL import ImageGrab
+    try:
+        image = ImageGrab.grab().convert('RGB')
+        if sys.platform == 'win32':
+            hide_companion_in_capture(image, os.getppid())
+        image.thumbnail((1920, 1600))
+        return image
+    except OSError:
+        return None
 
 
 def capture_desktop():
     """Same bounded primary-display capture as the reference DesktopAPI."""
-    import base64
-    import io
     from PIL import ImageGrab
     try:
         image = ImageGrab.grab().convert('RGB')
         image.thumbnail((1600, 1200))
-        output = io.BytesIO()
-        image.save(output, format='JPEG', quality=82)
-        return base64.b64encode(output.getvalue()).decode('ascii')
+        return encode_desktop_image(image, quality=82)
     except OSError:
         return None
 
@@ -435,6 +722,9 @@ def serve(source, edition='companion'):
     sock.bind(('127.0.0.1', 0))
     sock.listen(128)
     sock.set_inheritable(False)
+    if edition == 'companion':
+        from unity_knowledge import install as install_knowledge
+        install_knowledge()
     import app
     import gui_server
     import local_api_security
@@ -448,9 +738,12 @@ def serve(source, edition='companion'):
     except ImportError:
         pass
     gui_server.port = sock.getsockname()[1]
+    app._unity_linked_texture_model = lambda relative: texture_model(source, relative)
     install_unity_lifecycle(app, source)
     from unity_tracking_api import install as install_tracking
     install_tracking(app.app, source)
+    from unity_obs_api import install as install_obs
+    install_obs(app.app, app.BASE_DIR, app._started_locally)
     if sys.platform == 'win32':
         import agent_computer_use
         def focus_from_player(handle):
@@ -470,6 +763,15 @@ def serve(source, edition='companion'):
 def texture_model(source, relative):
     if not isinstance(relative, str) or not relative or len(relative) > 2048:
         raise ValueError('Choose an imported character first.')
+    if relative.startswith(LINKED_PMX_PREFIX):
+        root = linked_pmx_library(source)
+        path = Path(relative[len(LINKED_PMX_PREFIX):])
+        if root is None or path.anchor or '..' in path.parts or path.suffix.lower() != '.pmx':
+            raise ValueError('Choose an existing PMX in the linked library.')
+        model = root / path
+        if model.resolve() != model or not model.is_file():
+            raise ValueError('Choose an existing PMX in the linked library.')
+        return model
     root = (source / 'models').resolve()
     model = (root / relative).resolve()
     if not model.is_relative_to(root) or not model.is_file() or not (
@@ -545,13 +847,25 @@ def pmx_tool(source, tool, payload):
         return pick_visual_asset()
     from pmx_editor import model_file, open_model
     relative = payload.get('model')
-    model_file(relative)
+    options = {}
+    if tool in ('editor', 'mmd') and isinstance(relative, str) and relative.startswith(LINKED_PMX_PREFIX):
+        library = linked_pmx_library(source)
+        if library is None:
+            raise ValueError('Reconnect the linked PMX library drive and try again.')
+        relative = relative[len(LINKED_PMX_PREFIX):]
+        link_path = Path(relative)
+        file = library / link_path
+        if link_path.anchor or '..' in link_path.parts or file.suffix.lower() != '.pmx' or file.resolve() != file or not file.is_file():
+            raise ValueError('Choose an existing PMX file inside the linked library.')
+        options['model_root'] = library
+    else:
+        model_file(relative)
     settings = json.loads((source / 'settings.json').read_text(encoding='utf-8-sig'))
     if tool == 'editor':
-        return open_model(relative, settings.get('pmx_editor_path'))
+        return open_model(relative, settings.get('pmx_editor_path'), **options)
     if tool == 'mmd':
         from mmd_launcher import open_mmd
-        return open_mmd(settings.get('mmd_path'), relative)
+        return open_mmd(settings.get('mmd_path'), relative, **options)
     if tool == 'reference':
         from pmx_appearance_reference import capture_reference
         return capture_reference(relative, payload.get('direction', [0, 0, 1]), settings.get('pmx_editor_path'))
@@ -562,24 +876,43 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--source', required=True)
     parser.add_argument('--serve', action='store_true')
+    parser.add_argument('--catalog-progress', action='store_true')
     parser.add_argument('--edition', choices=('companion', 'vtuber'), default='companion')
     parser.add_argument('--import-format', choices=('pmx', 'vrm', 'live2d'))
     parser.add_argument('--package')
+    parser.add_argument('--import-scenery', choices=('stage', 'prop'))
     parser.add_argument('--pmx-tool', choices=('editor', 'mmd', 'reference', 'texture', 'backdrop-image', 'backdrop-video', 'appearance-import', 'chat-attachment'))
     args = parser.parse_args()
     try:
         source = validate_source(args.source)
         if args.pmx_tool:
-            payload = json.loads(sys.stdin.readline(16385))
+            payload = json.loads(sys.stdin.buffer.readline(16385))
             if not isinstance(payload, dict):
                 raise ValueError('Invalid PMX request.')
             print(json.dumps(pmx_tool(source, args.pmx_tool, payload), ensure_ascii=True), flush=True)
+        elif args.import_scenery:
+            selection = json.loads(sys.stdin.buffer.readline(32769))
+            if not isinstance(selection, str) or not Path(selection).is_absolute() or not Path(selection).is_dir():
+                raise ValueError('Choose the complete PMX asset folder.')
+            print(json.dumps(import_selected(source, 'pmx', selection, args.import_scenery)), flush=True)
         elif args.import_format:
             print(json.dumps(import_selected(source, args.import_format, args.package), ensure_ascii=True), flush=True)
         elif args.serve:
             serve(source, args.edition)
         else:
-            print(json.dumps({'items': read_catalog(source)}, ensure_ascii=True), flush=True)
+            next_report = 0.0
+
+            def report_progress():
+                nonlocal next_report
+                now = time.monotonic()
+                if now >= next_report:
+                    print('CATALOG_PROGRESS', file=sys.stderr, flush=True)
+                    next_report = now + 1.0
+
+            progress = report_progress if args.catalog_progress else None
+            if progress is not None:
+                progress()
+            print(json.dumps({'items': read_catalog(source, progress)}, ensure_ascii=True), flush=True)
     except (OSError, ValueError, RuntimeError) as error:
         print(json.dumps({'error': str(error)}), flush=True)
         return 1

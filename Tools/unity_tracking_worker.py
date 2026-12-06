@@ -76,7 +76,10 @@ class Inference:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--models', required=True)
+    parser.add_argument('--packages', type=Path)
     options = parser.parse_args()
+    if options.packages is not None:
+        sys.path.insert(0, str(options.packages))
     engine = None
     try:
         engine = Inference(options.models)

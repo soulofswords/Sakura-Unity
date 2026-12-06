@@ -14,10 +14,48 @@ class BridgeTests(unittest.TestCase):
         cls.bridge = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.bridge)
 
+    def test_comic_translation_waits_for_scroll_and_skips_unchanged_views(self):
+        from backend_bridge import TranslationFrames
+        gate = TranslationFrames()
+        first, scrolled = bytes(4096), bytes([180]) * 4096
+        self.assertEqual(gate.observe(first, 1.0), "settling")
+        self.assertEqual(gate.observe(first, 1.7), "translate")
+        gate.translated(first)
+        self.assertEqual(gate.observe(first, 2.5), "unchanged")
+        self.assertEqual(gate.observe(scrolled, 3.0), "settling")
+        self.assertEqual(gate.observe(scrolled, 3.7), "translate")
+        gate.reset()
+        self.assertEqual(gate.observe(scrolled, 4.4), "settling")
+
     def test_missing_source_is_rejected(self):
         with tempfile.TemporaryDirectory() as folder:
             with self.assertRaises(ValueError):
                 self.bridge.validate_source(folder)
+
+    def test_chat_mode_reaffirmation_does_not_restart_local_ai(self):
+        import asyncio
+        import httpx
+        import sys
+        from fastapi import FastAPI
+        from unittest.mock import AsyncMock
+
+        app = FastAPI()
+        switch = AsyncMock(return_value={'ok': True})
+        self.bridge.install_unity_lifecycle(types.SimpleNamespace(app=app, EDITION='companion', set_tracking_mode=switch))
+
+        async def run():
+            async with app.router.lifespan_context(app):
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://localhost') as client:
+                    self.assertEqual((await client.post('/api/unity/start-services')).status_code, 200)
+                    for revision in (1, 2):
+                        response = await client.post('/api/unity/mode', json={'mode': 'Companion', 'revision': revision})
+                        self.assertEqual(response.status_code, 200)
+                    switch.assert_not_awaited()
+                    await client.post('/api/unity/mode', json={'mode': 'VTuber', 'revision': 3})
+                    switch.assert_awaited_once_with({'enabled': True})
+
+        with patch.dict(sys.modules, kokoro_speech=types.SimpleNamespace(prepare=lambda: None)):
+            asyncio.run(run())
 
     def test_camera_driver_status_and_setup_use_the_desktop_backend(self):
         import asyncio
@@ -80,7 +118,7 @@ class BridgeTests(unittest.TestCase):
 
         asyncio.run(run())
 
-    def test_chat_history_is_empty_when_ai_is_not_loaded(self):
+    def test_chat_history_is_deferred_until_ai_is_loaded(self):
         import asyncio
         import httpx
         from fastapi import FastAPI
@@ -90,7 +128,8 @@ class BridgeTests(unittest.TestCase):
 
         async def run():
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://localhost') as client:
-                self.assertEqual((await client.get('/api/unity/chat-history')).json(), {'messages': []})
+                self.assertEqual((await client.get('/api/unity/chat-history')).json(),
+                                 {'messages': [], 'ready': False})
 
         asyncio.run(run())
 
@@ -283,6 +322,81 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual({item['format'] for item in items}, {'PMX', 'Live2D'})
             self.assertTrue(all('\\' not in item['path'] for item in items))
 
+    def test_linked_pmx_library_is_additive_and_format_limited(self):
+        with tempfile.TemporaryDirectory() as folder:
+            parent = Path(folder)
+            source = parent / 'Sakura'
+            local = source / 'models/pmx/Local'
+            external = parent / 'D drive library'
+            local.mkdir(parents=True)
+            (external / 'PGR/Avatar').mkdir(parents=True)
+            (local / 'local.pmx').touch()
+            (external / 'PGR/Avatar/model.PMX').touch()
+            (external / 'ignore.vrm').touch()
+            for folder_name, file_name in (('Stages', 'Stage.pmx'), ('Tools & Props', 'Prop.pmx'), ('PGR/Avatar/FX', 'Parallax Joints.pmx')):
+                path = external / folder_name / file_name
+                path.parent.mkdir(parents=True)
+                path.touch()
+            (local.parent / 'Tools & Props').mkdir()
+            (local.parent / 'Tools & Props' / 'Prop.pmx').touch()
+            config = source / 'linked-pmx-library.txt'
+            config.write_text(str(external), encoding='utf-8')
+            self.assertEqual({item['path'] for item in self.bridge.read_catalog(source)},
+                             {'pmx/Local/local.pmx', '@linked-pmx/PGR/Avatar/model.PMX'})
+            self.assertEqual(self.bridge.texture_model(source, '@linked-pmx/PGR/Avatar/model.PMX'),
+                             external / 'PGR/Avatar/model.PMX')
+            for value in ('@linked-pmx/../escape.pmx', '@linked-pmx/ignore.vrm'):
+                with self.assertRaises(ValueError):
+                    self.bridge.texture_model(source, value)
+            config.write_text(str(parent / 'disconnected'), encoding='utf-8')
+            self.assertEqual([item['path'] for item in self.bridge.read_catalog(source)], ['pmx/Local/local.pmx'])
+
+    def test_catalog_progress_keeps_stdout_as_one_json_result(self):
+        import json
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder)
+            (source / 'app.py').touch()
+            (source / 'local_api_security.py').touch()
+            (source / 'models' / 'avatars').mkdir(parents=True)
+            (source / 'models' / 'avatars' / 'avatar.pmx').touch()
+            output, progress = StringIO(), StringIO()
+            with patch('sys.argv', ['backend_bridge.py', '--source', folder, '--catalog-progress']), \
+                 patch.object(self.bridge.time, 'monotonic', side_effect=[0.0, 0.5, 1.5]), \
+                 redirect_stdout(output), redirect_stderr(progress):
+                self.assertEqual(self.bridge.main(), 0)
+            self.assertEqual(json.loads(output.getvalue())['items'][0]['path'], 'avatars/avatar.pmx')
+            self.assertEqual(progress.getvalue().splitlines(), ['CATALOG_PROGRESS'] * 2)
+
+    def test_linked_pmx_scan_skips_windows_junctions_before_descending(self):
+        import os
+        if os.name != 'nt':
+            self.skipTest('Windows directory junctions')
+        import _winapi
+        with tempfile.TemporaryDirectory() as folder:
+            parent = Path(folder)
+            source = parent / 'source'
+            linked = parent / 'linked'
+            elsewhere = parent / 'elsewhere'
+            source.mkdir()
+            linked.mkdir()
+            elsewhere.mkdir()
+            (linked / 'avatar.pmx').touch()
+            (elsewhere / 'outside.pmx').touch()
+            junction = linked / 'junction'
+            _winapi.CreateJunction(str(elsewhere), str(junction))
+            (source / 'linked-pmx-library.txt').write_text(str(linked), encoding='utf-8')
+            scandir = os.scandir
+
+            def guarded_scan(path):
+                self.assertNotEqual(Path(path), junction)
+                return scandir(path)
+
+            with patch.object(os, 'scandir', side_effect=guarded_scan):
+                paths = [entry['path'] for entry in self.bridge.read_catalog(source)]
+            self.assertEqual(paths, ['@linked-pmx/avatar.pmx'])
+
     def test_services_are_lazy_and_started_once(self):
         import asyncio
         import httpx
@@ -371,14 +485,35 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(list(self.bridge.package_files(root / 'model.pmx', 100, 10)), [('model.pmx', b'PMX ')])
 
     def test_package_picker_rejects_linked_selection_before_traversal(self):
+        import stat
         from unittest.mock import patch
 
         with tempfile.TemporaryDirectory() as folder:
             selection = Path(folder)
-            with patch.object(type(selection), 'is_symlink', return_value=True), \
+            with patch.object(type(selection), 'lstat', return_value=types.SimpleNamespace(st_mode=stat.S_IFLNK)), \
                  patch.object(type(selection), 'rglob', side_effect=AssertionError('Traversed linked selection')):
                 with self.assertRaisesRegex(ValueError, 'symbolic links or junctions'):
                     list(self.bridge.package_files(selection, 100, 10))
+
+    def test_package_picker_rejects_reparse_directories_without_is_junction(self):
+        import stat
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            subfolder = root / 'textures'
+            subfolder.mkdir()
+            original_lstat = type(root).lstat
+
+            def lstat(path):
+                result = original_lstat(path)
+                if path == subfolder:
+                    return types.SimpleNamespace(st_mode=result.st_mode, st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+                return result
+
+            with patch.object(type(root), 'is_junction', return_value=False, create=True), \
+                 patch.object(type(root), 'lstat', lstat):
+                with self.assertRaisesRegex(ValueError, 'symbolic links or junctions'):
+                    list(self.bridge.package_files(root, 100, 10))
 
     def test_mode_switching_does_not_start_ai_in_vtuber(self):
         import asyncio
@@ -457,6 +592,50 @@ class BridgeTests(unittest.TestCase):
             with patch.dict('sys.modules', {'pmx_editor': module}):
                 with self.assertRaisesRegex(ValueError, 'Unsupported PMX tool'):
                     self.bridge.pmx_tool(source, 'shell', {'model': 'pmx/example.pmx'})
+
+    def test_pmx_launchers_accept_only_models_inside_the_linked_library(self):
+        with tempfile.TemporaryDirectory() as folder:
+            parent = Path(folder)
+            source = parent / 'source'
+            library = parent / 'D drive library'
+            source.mkdir()
+            (library / 'PGR').mkdir(parents=True)
+            (library / 'PGR/avatar.pmx').touch()
+            (library / 'PGR/avatar.vrm').touch()
+            (parent / 'outside.pmx').touch()
+            (source / 'linked-pmx-library.txt').write_text(str(library), encoding='utf-8')
+            (source / 'settings.json').write_text('{"pmx_editor_path":"editor", "mmd_path":"mmd"}')
+            launches = []
+
+            def open_editor(model, executable, *, model_root):
+                launches.append((executable, model, model_root))
+                return {'opened': True}
+
+            modules = {
+                'pmx_editor': types.SimpleNamespace(open_model=open_editor, model_file=lambda _: self.fail('Used installed model root')),
+                'mmd_launcher': types.SimpleNamespace(open_mmd=lambda executable, model, *, model_root: open_editor(model, executable, model_root=model_root)),
+            }
+            with patch.dict('sys.modules', modules):
+                for tool in ('editor', 'mmd'):
+                    self.assertTrue(self.bridge.pmx_tool(source, tool, {'model': '@linked-pmx/PGR/avatar.pmx'})['opened'])
+                    for invalid in ('../outside.pmx', 'PGR/avatar.vrm', 'PGR/missing.pmx', str(parent / 'outside.pmx')):
+                        with self.assertRaises(ValueError):
+                            self.bridge.pmx_tool(source, tool, {'model': '@linked-pmx/' + invalid})
+            self.assertEqual(launches, [(tool, 'PGR/avatar.pmx', library.resolve()) for tool in ('editor', 'mmd')])
+
+    def test_pmx_launcher_input_decodes_utf8_independent_of_console_encoding(self):
+        import io
+        import json
+        from contextlib import redirect_stdout
+
+        payload = {'model': '@linked-pmx/PGR/艾莲.pmx'}
+        line = (json.dumps(payload, ensure_ascii=False) + '\n').encode('utf-8')
+        with io.TextIOWrapper(io.BytesIO(line), encoding='cp1252') as console:
+            with patch('sys.stdin', console), patch('sys.argv', ['bridge', '--source', '.', '--pmx-tool', 'mmd']), \
+                    patch.object(self.bridge, 'validate_source', return_value=Path('.')), \
+                    patch.object(self.bridge, 'pmx_tool', return_value={'opened': True}) as launch, redirect_stdout(io.StringIO()):
+                self.assertEqual(self.bridge.main(), 0)
+        launch.assert_called_once_with(Path('.'), 'mmd', payload)
 
 
 if __name__ == '__main__':
