@@ -51,7 +51,7 @@ PluginImporter:
       settings:
         CPU: None
     iOS:
-      enabled: 1
+      enabled: 0
       settings:
         AddToEmbeddedBinaries: false
         CPU: ARM64Simulator
