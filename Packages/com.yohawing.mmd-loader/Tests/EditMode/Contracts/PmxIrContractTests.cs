@@ -203,7 +203,7 @@ namespace Mmd.Tests
         }
 
         [Test]
-        public void StructuralValidatorAllowsDuplicateMorphNamesButRejectsDuplicateBoneNames()
+        public void StructuralValidatorAllowsDuplicateDisplayNamesAndRejectsDuplicateBoneIndices()
         {
             var model = new MmdModelDefinition();
             model.bones.Add(new MmdBoneDefinition { index = 0, name = "dup", origin = new[] { 0.0f, 0.0f, 0.0f } });
@@ -211,10 +211,12 @@ namespace Mmd.Tests
             model.morphs.Add(new MmdMorphDefinition { index = 0, name = "dupMorph", type = "vertex" });
             model.morphs.Add(new MmdMorphDefinition { index = 1, name = "dupMorph", type = "vertex" });
 
+            Assert.That(MmdModelValidator.ValidateStructuralModel(model), Is.Empty);
+
+            model.bones[1].index = 0;
             IReadOnlyList<string> errors = MmdModelValidator.ValidateStructuralModel(model);
 
-            Assert.That(errors.Where(error => error.Contains("duplicate bone name", StringComparison.Ordinal)), Is.Not.Empty);
-            Assert.That(errors.Any(error => error.Contains("duplicate morph", StringComparison.Ordinal)), Is.False);
+            AssertHasErrorContaining(errors, "duplicate bone index: 0");
         }
 
         private static void AssertExpectedCoverage(ModelFixtureEntry fixture, MmdModelDefinition model)

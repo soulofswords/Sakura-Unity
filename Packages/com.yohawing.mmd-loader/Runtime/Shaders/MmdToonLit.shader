@@ -9,6 +9,7 @@ Shader "MMD Toon Lit"
         _BaseColor ("Base Color", Color) = (1, 1, 1, 1)
         _Color ("Color", Color) = (1, 1, 1, 1)
         _SakuraBrightness ("Sakura Brightness", Range(0, 2)) = 1
+        [HideInInspector] _SakuraAvatarFill ("Sakura Avatar Fill", Range(0, 1)) = 0
         _SakuraSaturation ("Sakura Saturation", Range(0, 2)) = 1
         _SakuraSphere ("Sakura Sphere Contribution", Range(0, 2)) = 1
         _SakuraDirectional ("Sakura Directional Shading", Range(0, 1)) = 0
@@ -155,7 +156,7 @@ Shader "MMD Toon Lit"
                 half4 _MmdLightColor;
                 half _ReceiveSSAO;
                 half _ToonStrength;
-                half _SakuraBrightness, _SakuraSaturation, _SakuraSphere, _SakuraDirectional;
+                half _SakuraBrightness, _SakuraSaturation, _SakuraSphere, _SakuraDirectional, _SakuraAvatarFill;
                 half _ToonAuthoringMode;
                 half4 _ShadeBaseColor;
                 half4 _FirstShadeColor;
@@ -526,7 +527,8 @@ Shader "MMD Toon Lit"
                 // Keep direct and reflection radiance under the diffuse/base color. PMX ambient
                 // color modulates URP SH ambient instead of being added as an unconditional
                 // constant that can saturate and wash out directional-light color response.
-                half3 diffuseSrgb = LinearToSRGB(_BaseColor.rgb) * (mainLightSrgb + reflectionSrgb);
+                half3 fill = _SakuraAvatarFill * half3(1.0h, 1.0h, 1.0h);
+                half3 diffuseSrgb = LinearToSRGB(_BaseColor.rgb) * (max(mainLightSrgb, fill) + reflectionSrgb);
                 half3 ambientSrgb = ambientShSrgb * LinearToSRGB(_AmbientColor.rgb);
                 half3 baseSrgb = saturate(diffuseSrgb + ambientSrgb);
                 half3 albedoSrgb = baseSrgb * LinearToSRGB(baseMap.rgb) * LinearToSRGB(_Color.rgb) * LinearToSRGB(_DiagnosticColor.rgb);
@@ -539,7 +541,7 @@ Shader "MMD Toon Lit"
                 }
 
                 half3 litSrgb = saturate(albedoSrgb * LinearToSRGB(toonLight));
-                half3 flatLitSrgb = saturate(albedoSrgb * _TextureFlatLightingValue * unityMainLightSrgb);
+                half3 flatLitSrgb = saturate(albedoSrgb * _TextureFlatLightingValue * max(unityMainLightSrgb, fill));
                 litSrgb = lerp(litSrgb, flatLitSrgb, saturate(_BaseMapBound * _TextureFlatLightingWeight));
                 if (_StylizedSpecularBoundary >= -0.5h)
                 {

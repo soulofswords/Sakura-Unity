@@ -7,7 +7,11 @@ namespace Mmd.Native
 {
     internal static class MmdRuntimeFfiMethods
     {
+#if UNITY_IOS && !UNITY_EDITOR
+        internal const string LibraryName = "__Internal";
+#else
         internal const string LibraryName = "mmd_runtime_ffi";
+#endif
         internal const uint ExpectedAbiVersion = 3;
         internal const uint FeatureSplitPhysicsEvaluation = 1u << 0;
         internal const uint FeaturePhysicsBulletNative = 1u << 1;

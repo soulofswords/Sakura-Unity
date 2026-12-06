@@ -4,9 +4,11 @@ using System;
 
 namespace Mmd.UnityIntegration
 {
-    internal static class MmdJpegHeaderValidator
+    public static class MmdJpegHeaderValidator
     {
-        internal static void Validate(byte[] bytes, MmdTextureDecodeBudget budget)
+        public static (int Width, int Height) ReadDimensions(byte[] bytes) => Validate(bytes, MmdTextureDecodeBudget.Default);
+
+        internal static (int Width, int Height) Validate(byte[] bytes, MmdTextureDecodeBudget budget)
         {
             if (bytes == null) throw new ArgumentNullException(nameof(bytes));
             budget.ValidateInputLength(bytes.LongLength);
@@ -16,7 +18,7 @@ namespace Mmd.UnityIntegration
             }
 
             int cursor = 2;
-            bool foundFrame = false;
+            (int Width, int Height) dimensions = default;
             while (cursor < bytes.Length)
             {
                 if (bytes[cursor++] != 0xff)
@@ -30,8 +32,8 @@ namespace Mmd.UnityIntegration
                 if (marker == 0xd9) break;
                 if (marker == 0xda)
                 {
-                    if (!foundFrame) throw new ArgumentException("JPEG scan precedes its frame header.", nameof(bytes));
-                    return;
+                    if (dimensions.Width == 0) throw new ArgumentException("JPEG scan precedes its frame header.", nameof(bytes));
+                    return dimensions;
                 }
 
                 if (marker == 0xd8 || marker == 0x01 || (marker >= 0xd0 && marker <= 0xd7))
@@ -48,7 +50,7 @@ namespace Mmd.UnityIntegration
 
                 if (IsStartOfFrame(marker))
                 {
-                    if (foundFrame) throw new ArgumentException("JPEG contains more than one frame header.", nameof(bytes));
+                    if (dimensions.Width != 0) throw new ArgumentException("JPEG contains more than one frame header.", nameof(bytes));
                     if (segmentLength < 8) throw new ArgumentException("JPEG frame header is truncated.", nameof(bytes));
                     int height = (bytes[cursor + 3] << 8) | bytes[cursor + 4];
                     int width = (bytes[cursor + 5] << 8) | bytes[cursor + 6];
@@ -59,16 +61,17 @@ namespace Mmd.UnityIntegration
                     }
 
                     budget.ValidateImageAndGetPixelCount(width, height);
-                    foundFrame = true;
+                    dimensions = (width, height);
                 }
 
                 cursor += segmentLength;
             }
 
-            if (!foundFrame)
+            if (dimensions.Width == 0)
             {
                 throw new ArgumentException("JPEG frame header is missing.", nameof(bytes));
             }
+            return dimensions;
         }
 
         private static bool IsStartOfFrame(byte marker)

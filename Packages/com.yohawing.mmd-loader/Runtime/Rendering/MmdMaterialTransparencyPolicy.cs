@@ -71,24 +71,39 @@ namespace Mmd.Rendering
                 };
             }
 
-            int pixelCount = alphaValues.Count;
-            int minAlpha = 255;
-            int maxAlpha = 0;
-            int middleAlphaTotal = 0;
-            int middleAlphaCount = 0;
+            var samples = new AlphaSamples();
+            for (int i = 0; i < alphaValues.Count; i++) samples.Add(alphaValues[i]);
+            return ClassifyTextureAlpha(samples);
+        }
 
-            for (int i = 0; i < pixelCount; i++)
+        // UV triangles can overlap the same texels many times. Count each sample without storing it.
+        internal struct AlphaSamples
+        {
+            public int Count { get; private set; }
+            public int Min { get; private set; }
+            public int Max { get; private set; }
+            public long MiddleTotal { get; private set; }
+            public int MiddleCount { get; private set; }
+
+            public void Add(int alpha)
             {
-                int alpha = alphaValues[i];
-                minAlpha = Math.Min(minAlpha, alpha);
-                maxAlpha = Math.Max(maxAlpha, alpha);
+                Min = Math.Min(Count == 0 ? 255 : Min, alpha);
+                Max = Math.Max(Max, alpha);
+                Count++;
                 if (alpha > 0 && alpha < 255)
                 {
-                    middleAlphaTotal += alpha;
-                    middleAlphaCount++;
+                    MiddleTotal += alpha;
+                    MiddleCount++;
                 }
             }
+        }
 
+        private static TextureAlphaScanResult ClassifyTextureAlpha(AlphaSamples samples)
+        {
+            int pixelCount = samples.Count;
+            int minAlpha = samples.Min;
+            int maxAlpha = samples.Max;
+            int middleAlphaCount = samples.MiddleCount;
             float middleAlphaRatio = (float)middleAlphaCount / pixelCount;
 
             if (minAlpha >= TextureOpaqueAlphaThreshold)
@@ -107,7 +122,7 @@ namespace Mmd.Rendering
             }
 
             float averageMiddleAlpha = middleAlphaCount > 0
-                ? (float)middleAlphaTotal / middleAlphaCount
+                ? (float)samples.MiddleTotal / middleAlphaCount
                 : 0f;
 
             if (middleAlphaRatio >= PartialAlphaRatioThreshold)
@@ -191,16 +206,26 @@ namespace Mmd.Rendering
             // solid opaque block instead of the alpha-shaped blend the real renderer produces. The
             // alpha scan already keeps fully-opaque textures (min alpha >= opaque threshold) opaque,
             // so a regular opaque TGA stays opaque without the extension special-case.
-            TextureAlphaScanResult scan = ClassifyTextureAlpha(textureAlphaValues);
+            return ApplyMaterialName(ClassifyTextureAlpha(textureAlphaValues).textureAlphaMode, materialName);
+        }
 
+        internal static string ResolveScannedMaterialTransparencyMode(float materialAlpha, string materialName, AlphaSamples samples)
+        {
+            if (materialAlpha < 1.0f) return ModeAlphaBlend;
+            if (samples.Count == 0) return ModeOpaque;
+            return ApplyMaterialName(ClassifyTextureAlpha(samples).textureAlphaMode, materialName);
+        }
+
+        private static string ApplyMaterialName(string mode, string materialName)
+        {
             // alphaTest upgraded to alphaBlend for likely soft overlay materials.
-            if (scan.textureAlphaMode == ModeAlphaTest &&
+            if (mode == ModeAlphaTest &&
                 IsLikelyMmdSoftAlphaOverlayMaterial(materialName))
             {
                 return ModeAlphaBlend;
             }
 
-            return scan.textureAlphaMode;
+            return mode;
         }
 
         /// <summary>

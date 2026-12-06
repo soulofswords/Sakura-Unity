@@ -8,6 +8,7 @@ Shader "MMD URP Toon"
         _BaseColor ("Base Color", Color) = (1, 1, 1, 1)
         _Color ("Color", Color) = (1, 1, 1, 1)
         _SakuraBrightness ("Sakura Brightness", Range(0, 2)) = 1
+        [HideInInspector] _SakuraAvatarFill ("Sakura Avatar Fill", Range(0, 1)) = 0
         _SakuraSaturation ("Sakura Saturation", Range(0, 2)) = 1
         _SakuraSphere ("Sakura Sphere Contribution", Range(0, 2)) = 1
         _SakuraDirectional ("Sakura Directional Shading", Range(0, 1)) = 0

@@ -537,7 +537,7 @@ namespace Mmd.Tests
         // animates, instead of staying at the bind pose.
         private static MmdModelDefinition CreateMode1ChainModel(out string pmxPath)
         {
-            pmxPath = ResolvePackageFixture(Mode1ChainPmxId);
+            pmxPath = MmdTestFixtures.FixtureAssetPath(Mode1ChainPmxId);
             var parser = new NativeMmdParser();
             MmdModelDefinition model = parser.LoadModel(File.ReadAllBytes(pmxPath));
             Assert.That(model.bones, Has.Count.GreaterThanOrEqualTo(2),
@@ -655,7 +655,7 @@ namespace Mmd.Tests
                 motion,
                 Mode1ChainPmxId,
                 "translate-root",
-                ResolvePackageFixture(Mode1ChainPmxId),
+                MmdTestFixtures.FixtureAssetPath(Mode1ChainPmxId),
                 importScale);
         }
 
@@ -687,7 +687,7 @@ namespace Mmd.Tests
 
         private static MmdModelDefinition LoadHairPhysicsModel(out string pmxPath)
         {
-            pmxPath = ResolvePackageFixture("test_hair_physics.pmx");
+            pmxPath = MmdTestFixtures.FixtureAssetPath("test_hair_physics.pmx");
             var parser = new NativeMmdParser();
             MmdModelDefinition model = parser.LoadModel(File.ReadAllBytes(pmxPath));
             Assert.That(model.physics.rigidbodies.Count, Is.GreaterThan(0),
@@ -747,13 +747,6 @@ namespace Mmd.Tests
             }
 
             binding?.Dispose();
-        }
-
-        private static string ResolvePackageFixture(string fileName)
-        {
-            string projectRoot = Path.GetDirectoryName(Application.dataPath);
-            string packageRoot = Path.GetFullPath(Path.Combine(projectRoot, "..", "packages", "com.yohawing.mmd-loader"));
-            return Path.Combine(packageRoot, "Tests", "Fixtures", "Assets", fileName);
         }
 
         private readonly struct Mode1ChainScaleSample

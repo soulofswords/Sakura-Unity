@@ -1,10 +1,11 @@
 #nullable enable
 
 using System;
-using System.Collections.Generic;
+using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Mmd.Rendering;
+using AlphaSamples = Mmd.Rendering.MmdMaterialTransparencyPolicy.AlphaSamples;
 
 namespace Mmd.UnityIntegration
 {
@@ -64,10 +65,9 @@ namespace Mmd.UnityIntegration
             MmdRuntimeTextureResolution textureResolution)
         {
             MmdResolvedTexture? diffuseTexture = FindResolvedDiffuseTexture(textureResolution, source.materialIndex);
-            string? textureExtension = diffuseTexture != null
-                ? System.IO.Path.GetExtension(diffuseTexture.ResolvedPath)
-                : null;
-            int[]? alphaValues = ExtractTextureAlphaValues(diffuseTexture?.Texture, descriptor, source.materialIndex);
+            AlphaSamples alpha = source.alpha >= 1.0f
+                ? ScanTextureAlpha(diffuseTexture?.Texture, descriptor, source.materialIndex)
+                : default;
             string effectiveMaterialName = source.name ?? string.Empty;
             if (diffuseTexture != null)
             {
@@ -75,65 +75,66 @@ namespace Mmd.UnityIntegration
                 effectiveMaterialName += " " + System.IO.Path.GetFileNameWithoutExtension(diffuseTexture.ResolvedPath);
             }
 
-            string mode = MmdMaterialTransparencyPolicy.ResolveMaterialTransparencyMode(
-                source.alpha,
-                effectiveMaterialName,
-                textureExtension,
-                alphaValues);
+            string mode = MmdMaterialTransparencyPolicy.ResolveScannedMaterialTransparencyMode(
+                source.alpha, effectiveMaterialName, alpha);
 
             return MapTransparencyMode(mode);
         }
 
-        private static int[]? ExtractTextureAlphaValues(
+        private static AlphaSamples ScanTextureAlpha(
             Texture2D? texture,
             MmdRenderingDescriptor descriptor,
             int materialIndex)
         {
-            if (texture == null)
+            if (texture == null || !texture.isReadable || texture.format == TextureFormat.RGB24)
             {
-                return null;
+                return default;
             }
 
-            Color32[] pixels;
+            NativeArray<Color32> pixels = default;
+            bool ownsPixels = texture.format != TextureFormat.RGBA32;
             try
             {
-                pixels = texture.GetPixels32();
+                pixels = ownsPixels
+                    ? new NativeArray<Color32>(texture.GetPixels32(), Allocator.Temp)
+                    : texture.GetPixelData<Color32>(0);
+                if (pixels.Length == 0)
+                {
+                    return default;
+                }
+
+                AlphaSamples samples = ScanUsedTextureAlpha(texture.width, texture.height, pixels, descriptor, materialIndex);
+                if (samples.Count == 0)
+                {
+                    for (int i = 0; i < pixels.Length; i++) samples.Add(pixels[i].a);
+                }
+
+                return samples;
             }
             catch (UnityException)
             {
-                return null;
+                return default;
             }
-
-            if (pixels.Length == 0)
+            finally
             {
-                return null;
+                if (ownsPixels && pixels.IsCreated)
+                {
+                    pixels.Dispose();
+                }
             }
-
-            List<int> usedAlphaValues = ExtractUsedTextureAlphaValues(texture, pixels, descriptor, materialIndex);
-            if (usedAlphaValues.Count > 0)
-            {
-                return usedAlphaValues.ToArray();
-            }
-
-            var alphaValues = new int[pixels.Length];
-            for (int i = 0; i < pixels.Length; i++)
-            {
-                alphaValues[i] = pixels[i].a;
-            }
-
-            return alphaValues;
         }
 
-        private static List<int> ExtractUsedTextureAlphaValues(
-            Texture2D texture,
-            Color32[] pixels,
+        private static AlphaSamples ScanUsedTextureAlpha(
+            int width,
+            int height,
+            NativeArray<Color32> pixels,
             MmdRenderingDescriptor descriptor,
             int materialIndex)
         {
-            var alphaValues = new List<int>();
+            var samples = new AlphaSamples();
             if (descriptor.vertices == null || descriptor.indices == null || descriptor.submeshes == null)
             {
-                return alphaValues;
+                return samples;
             }
 
             MmdSubmeshDescriptor? submesh = null;
@@ -149,7 +150,7 @@ namespace Mmd.UnityIntegration
 
             if (submesh == null)
             {
-                return alphaValues;
+                return samples;
             }
 
             int end = Math.Min(descriptor.indices.Count, submesh.indexStart + submesh.indexCount);
@@ -162,10 +163,10 @@ namespace Mmd.UnityIntegration
                     continue;
                 }
 
-                AddTriangleTextureAlphaValues(texture, pixels, a, b, c, alphaValues);
+                AddTriangleTextureAlpha(width, height, pixels, a, b, c, ref samples);
             }
 
-            return alphaValues;
+            return samples;
         }
 
         private static bool TryGetViewportUv(MmdRenderingDescriptor descriptor, int vertexIndex, out Vector2 uv)
@@ -187,21 +188,22 @@ namespace Mmd.UnityIntegration
             return true;
         }
 
-        private static void AddTriangleTextureAlphaValues(
-            Texture2D texture,
-            Color32[] pixels,
+        private static void AddTriangleTextureAlpha(
+            int width,
+            int height,
+            NativeArray<Color32> pixels,
             Vector2 a,
             Vector2 b,
             Vector2 c,
-            List<int> alphaValues)
+            ref AlphaSamples samples)
         {
-            int scanWidth = Math.Min(texture.width, TextureAlphaGeometryScanResolution);
-            int scanHeight = Math.Min(texture.height, TextureAlphaGeometryScanResolution);
+            int scanWidth = Math.Min(width, TextureAlphaGeometryScanResolution);
+            int scanHeight = Math.Min(height, TextureAlphaGeometryScanResolution);
             int minX = ClampPixel(Mathf.FloorToInt(Mathf.Min(a.x, Mathf.Min(b.x, c.x)) * scanWidth), scanWidth);
             int maxX = ClampPixel(Mathf.CeilToInt(Mathf.Max(a.x, Mathf.Max(b.x, c.x)) * scanWidth), scanWidth);
             int minY = ClampPixel(Mathf.FloorToInt(Mathf.Min(a.y, Mathf.Min(b.y, c.y)) * scanHeight), scanHeight);
             int maxY = ClampPixel(Mathf.CeilToInt(Mathf.Max(a.y, Mathf.Max(b.y, c.y)) * scanHeight), scanHeight);
-            int before = alphaValues.Count;
+            int before = samples.Count;
 
             for (int y = minY; y <= maxY; y++)
             {
@@ -211,18 +213,18 @@ namespace Mmd.UnityIntegration
                     float u = (x + 0.5f) / scanWidth;
                     if (IsPointInTriangle(new Vector2(u, v), a, b, c))
                     {
-                        int textureX = ClampPixel(Mathf.FloorToInt(u * texture.width), texture.width);
-                        int textureY = ClampPixel(Mathf.FloorToInt(v * texture.height), texture.height);
-                        alphaValues.Add(pixels[textureY * texture.width + textureX].a);
+                        int textureX = ClampPixel(Mathf.FloorToInt(u * width), width);
+                        int textureY = ClampPixel(Mathf.FloorToInt(v * height), height);
+                        samples.Add(pixels[textureY * width + textureX].a);
                     }
                 }
             }
 
-            if (alphaValues.Count == before)
+            if (samples.Count == before)
             {
-                AddNearestTextureAlpha(texture, pixels, a, alphaValues);
-                AddNearestTextureAlpha(texture, pixels, b, alphaValues);
-                AddNearestTextureAlpha(texture, pixels, c, alphaValues);
+                AddNearestTextureAlpha(width, height, pixels, a, ref samples);
+                AddNearestTextureAlpha(width, height, pixels, b, ref samples);
+                AddNearestTextureAlpha(width, height, pixels, c, ref samples);
             }
         }
 
@@ -241,11 +243,11 @@ namespace Mmd.UnityIntegration
             return (p1.x - p3.x) * (p2.y - p3.y) - (p2.x - p3.x) * (p1.y - p3.y);
         }
 
-        private static void AddNearestTextureAlpha(Texture2D texture, Color32[] pixels, Vector2 uv, List<int> alphaValues)
+        private static void AddNearestTextureAlpha(int width, int height, NativeArray<Color32> pixels, Vector2 uv, ref AlphaSamples samples)
         {
-            int x = ClampPixel(Mathf.FloorToInt(uv.x * texture.width), texture.width);
-            int y = ClampPixel(Mathf.FloorToInt(uv.y * texture.height), texture.height);
-            alphaValues.Add(pixels[y * texture.width + x].a);
+            int x = ClampPixel(Mathf.FloorToInt(uv.x * width), width);
+            int y = ClampPixel(Mathf.FloorToInt(uv.y * height), height);
+            samples.Add(pixels[y * width + x].a);
         }
 
         private static int ClampPixel(int value, int size)
@@ -284,17 +286,17 @@ namespace Mmd.UnityIntegration
             MmdMaterialRenderingTargets? renderingTargets = null)
         {
             if (material == null || descriptor == null || source == null) return;
-            string? textureExtension = !string.IsNullOrEmpty(diffuseResolvedPath)
-                ? System.IO.Path.GetExtension(diffuseResolvedPath) : null;
-            int[]? alphaValues = ExtractTextureAlphaValues(diffuseTextureForAlpha, descriptor, source.materialIndex);
+            AlphaSamples alpha = source.alpha >= 1.0f
+                ? ScanTextureAlpha(diffuseTextureForAlpha, descriptor, source.materialIndex)
+                : default;
             string effectiveMaterialName = source.name ?? string.Empty;
             if (diffuseTextureForAlpha != null)
             {
                 effectiveMaterialName += " " + System.IO.Path.GetFileNameWithoutExtension(diffuseReference ?? string.Empty);
                 effectiveMaterialName += " " + System.IO.Path.GetFileNameWithoutExtension(diffuseResolvedPath ?? string.Empty);
             }
-            string mode = MmdMaterialTransparencyPolicy.ResolveMaterialTransparencyMode(
-                source.alpha, effectiveMaterialName, textureExtension, alphaValues);
+            string mode = MmdMaterialTransparencyPolicy.ResolveScannedMaterialTransparencyMode(
+                source.alpha, effectiveMaterialName, alpha);
             MmdMaterialRenderingTargets effectiveTargets =
                 renderingTargets ?? MmdMaterialRenderingTargets.BuiltIn;
             ApplyMaterialRenderingPolicy(

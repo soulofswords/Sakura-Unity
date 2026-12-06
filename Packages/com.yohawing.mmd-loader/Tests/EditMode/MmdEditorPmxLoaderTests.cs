@@ -54,14 +54,13 @@ namespace Mmd.Tests
 
         private static void CopyFixtureToAssetDatabase(string fixtureName, string destinationAssetPath)
         {
-            string source = Path.Combine(RepositoryRoot, "packages", "com.yohawing.mmd-loader", "Tests", "Fixtures", "Assets", fixtureName);
+            string source = MmdTestFixtures.FixtureAssetPath(fixtureName);
             Directory.CreateDirectory(Path.Combine(ProjectRoot, TempDirectory));
             File.Copy(source, Path.Combine(ProjectRoot, destinationAssetPath), overwrite: true);
             AssetDatabase.ImportAsset(destinationAssetPath, ImportAssetOptions.ForceUpdate);
         }
 
         private static string ProjectRoot => Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
-        private static string RepositoryRoot => Path.GetFullPath(Path.Combine(ProjectRoot, ".."));
         [Test]
         public void LoadPmxIntoSceneCreatesSkinnedSceneObjectFromFixture()
         {

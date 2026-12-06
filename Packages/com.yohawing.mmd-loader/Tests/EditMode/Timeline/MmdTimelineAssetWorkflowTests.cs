@@ -373,7 +373,7 @@ namespace Mmd.Tests
         {
             CopyFixtureToAssetDatabase("test_1bone_cube_motion.vmd", TempVmdPath);
             MmdVmdAsset vmdAsset = AssetDatabase.LoadAssetAtPath<MmdVmdAsset>(TempVmdPath);
-            string pmxPath = ResolvePackageFixture("test_1bone_cube.pmx");
+            string pmxPath = MmdTestFixtures.FixtureAssetPath("test_1bone_cube.pmx");
             MmdUnityModelInstance? instance = null;
 
             try
@@ -458,7 +458,7 @@ namespace Mmd.Tests
 
         private static void CopyFixtureToAssetDatabase(string fixtureName, string destinationAssetPath)
         {
-            string source = Path.Combine(RepositoryRoot, "packages", "com.yohawing.mmd-loader", "Tests", "Fixtures", "Assets", fixtureName);
+            string source = MmdTestFixtures.FixtureAssetPath(fixtureName);
             Directory.CreateDirectory(Path.Combine(ProjectRoot, TempDirectory));
             File.Copy(source, Path.Combine(ProjectRoot, destinationAssetPath), overwrite: true);
             AssetDatabase.ImportAsset(destinationAssetPath, ImportAssetOptions.ForceUpdate);
@@ -480,13 +480,6 @@ namespace Mmd.Tests
         }
 
         private static string ProjectRoot => Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
-
-        private static string RepositoryRoot => Path.GetFullPath(Path.Combine(ProjectRoot, ".."));
-
-        private static string ResolvePackageFixture(string fileName)
-        {
-            return Path.Combine(RepositoryRoot, "packages", "com.yohawing.mmd-loader", "Tests", "Fixtures", "Assets", fileName);
-        }
 
         private static void PatchSecondBoneKeyframeRotationToIdentity(string assetPath)
         {

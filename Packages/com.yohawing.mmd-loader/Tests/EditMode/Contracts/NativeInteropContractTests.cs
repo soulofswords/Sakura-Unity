@@ -204,16 +204,8 @@ namespace Mmd.Tests
         [Test]
         public void RuntimeFfiReadsAuthoredSceneTrackKeyframesInBulk()
         {
-            string cameraFixturePath = Path.Combine(
-                MmdTestFixtures.RepositoryRoot,
-                "native",
-                "mmd-anim",
-                "crates",
-                "mmd-anim-format",
-                "fixtures",
-                "vmd",
-                "simple_camera.vmd");
-            byte[] cameraBytes = File.ReadAllBytes(cameraFixturePath);
+            // Fixture from yohawing/mmd-anim at 7c626636ef75dfeca4d32771d1eebccc15441615.
+            byte[] cameraBytes = MmdTestFixtures.ReadFixtureAssetBytes("simple_camera.vmd");
             IntPtr cameraTrack = MmdRuntimeFfiMethods.VmdCameraTrackCreateFromVmdBytes(
                 cameraBytes,
                 new IntPtr(cameraBytes.Length));
@@ -948,18 +940,7 @@ namespace Mmd.Tests
         [Test]
         public void RuntimeFfiSamplesVmdCameraIntoCallerOwnedBuffer()
         {
-            string fixturePath = Path.Combine(
-                MmdTestFixtures.RepositoryRoot,
-                "native",
-                "mmd-anim",
-                "crates",
-                "mmd-anim-format",
-                "fixtures",
-                "vmd",
-                "simple_camera.vmd");
-            Assert.That(fixturePath, Does.Exist);
-
-            byte[] vmdBytes = File.ReadAllBytes(fixturePath);
+            byte[] vmdBytes = MmdTestFixtures.ReadFixtureAssetBytes("simple_camera.vmd");
             float[] values = new float[9];
 
             IntPtr track = MmdRuntimeFfiMethods.VmdCameraTrackCreateFromVmdBytes(vmdBytes, new IntPtr(vmdBytes.Length));

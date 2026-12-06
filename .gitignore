@@ -30,6 +30,14 @@ __pycache__/
 *.vrm
 !/Packages/com.vrmc.vrm/
 *.pmx
+# Test fixtures and smoke-test samples from unity-mmd-loader v0.5.1.
+!/Packages/com.yohawing.mmd-loader/Tests/Fixtures/Assets/**/*.pmx
+# Fixtures carrying third-party model credits are fetched locally.
+/Packages/com.yohawing.mmd-loader/Tests/Fixtures/Assets/test_basic_bone.pmx
+/Packages/com.yohawing.mmd-loader/Tests/Fixtures/Assets/test_hair_physics.pmx
+/Packages/com.yohawing.mmd-loader/Tests/Fixtures/Assets/test_semi_basic_bone.pmx
+!/Packages/com.yohawing.mmd-loader/Samples~/BasicPlayback/Assets/mmt_test_model.pmx
+!/Packages/com.yohawing.mmd-loader/Samples~/HumanoidPlayback/Assets/HumanoidSampleModel.pmx
 *.pmd
 *.moc3
 *.gguf
@@ -45,3 +53,15 @@ __pycache__/
 .pytest_cache/
 TestResults/
 *.trx
+
+# Local platform release packages and signing material
+*.dmg
+*.ipa
+*.tar.gz
+*.mobileprovision
+*.p12
+*.keystore
+
+# Generated Linux PMX plugin staged by the native build workflow
+/Packages/com.yohawing.mmd-loader/Runtime/Plugins/Linux/
+/Packages/com.yohawing.mmd-loader/Runtime/Plugins/Linux.meta

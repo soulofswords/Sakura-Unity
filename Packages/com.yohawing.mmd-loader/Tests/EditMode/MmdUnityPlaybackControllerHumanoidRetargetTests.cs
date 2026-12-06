@@ -930,17 +930,8 @@ namespace Mmd.Tests
             out MmdPmxAsset pmxAsset,
             out MmdVmdAsset vmdAsset)
         {
-            string projectRoot = Path.GetDirectoryName(Application.dataPath);
-            string fixtureRoot = Path.GetFullPath(Path.Combine(
-                projectRoot,
-                "..",
-                "packages",
-                "com.yohawing.mmd-loader",
-                "Tests",
-                "Fixtures",
-                "Assets"));
-            string pmxPath = Path.Combine(fixtureRoot, "test_1bone_cube.pmx");
-            string vmdPath = Path.Combine(fixtureRoot, "test_1bone_cube_motion.vmd");
+            string pmxPath = MmdTestFixtures.FixtureAssetPath("test_1bone_cube.pmx");
+            string vmdPath = MmdTestFixtures.FixtureAssetPath("test_1bone_cube_motion.vmd");
 
             pmxAsset = ScriptableObject.CreateInstance<MmdPmxAsset>();
             pmxAsset.Initialize(File.ReadAllBytes(pmxPath), "test_1bone_cube.pmx", pmxPath, assetImportScale: 1.0f);

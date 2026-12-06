@@ -1,0 +1,23 @@
+fileFormatVersion: 2
+guid: 6e2576ba85d540f9b2c3aa0c973d9c19
+PluginImporter:
+  externalObjects: {}
+  serializedVersion: 3
+  iconMap: {}
+  executionOrder: {}
+  defineConstraints: []
+  isPreloaded: 0
+  isOverridable: 0
+  isExplicitlyReferenced: 0
+  validateReferences: 1
+  platformData:
+    Any:
+      enabled: 0
+      settings: {}
+    Android:
+      enabled: 1
+      settings:
+        CPU: ARM64
+  userData: mmd-anim v0.5.3, commit 7c626636ef75dfeca4d32771d1eebccc15441615, aarch64-linux-android API 28
+  assetBundleName:
+  assetBundleVariant:

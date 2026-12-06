@@ -111,12 +111,13 @@ namespace Mmd.UnityIntegration
                 throw new ArgumentException("PNG width and height must be positive.", nameof(bytes));
             }
 
-            if (bitDepth != 8 || (colorType != 0 && colorType != 2 && colorType != 6))
+            if ((bitDepth != 8 && bitDepth != 16) || (colorType != 0 && colorType != 2 && colorType != 6))
             {
                 throw new NotSupportedException($"PNG color type {colorType} with bit depth {bitDepth} is not supported.");
             }
 
-            int bytesPerPixel = GetBytesPerPixel(colorType);
+            int sampleBytes = bitDepth / 8;
+            int bytesPerPixel = GetChannelCount(colorType) * sampleBytes;
             int expected = budget.ValidateImageAndGetPngInflatedLength(width, height, bytesPerPixel);
             int stride = checked(width * bytesPerPixel);
             byte[] inflated = InflateZlib(idat.ToArray(), expected);
@@ -134,7 +135,7 @@ namespace Mmd.UnityIntegration
                 int targetY = height - 1 - y;
                 for (int x = 0; x < width; x++)
                 {
-                    pixels[targetY * width + x] = DecodePixel(current, x, colorType);
+                    pixels[targetY * width + x] = DecodePixel(current, x * bytesPerPixel, colorType, sampleBytes);
                 }
 
                 (previous, current) = (current, previous);
@@ -149,7 +150,7 @@ namespace Mmd.UnityIntegration
             return texture;
         }
 
-        private static int GetBytesPerPixel(byte colorType)
+        private static int GetChannelCount(byte colorType)
         {
             return colorType switch
             {
@@ -160,14 +161,14 @@ namespace Mmd.UnityIntegration
             };
         }
 
-        private static Color32 DecodePixel(byte[] row, int x, byte colorType)
+        private static Color32 DecodePixel(byte[] row, int source, byte colorType, int sampleBytes)
         {
-            int source = x * GetBytesPerPixel(colorType);
+            // For 16-bit big-endian channels, the high byte gives the RGBA32 value.
             return colorType switch
             {
                 0 => new Color32(row[source], row[source], row[source], 255),
-                2 => new Color32(row[source], row[source + 1], row[source + 2], 255),
-                6 => new Color32(row[source], row[source + 1], row[source + 2], row[source + 3]),
+                2 => new Color32(row[source], row[source + sampleBytes], row[source + 2 * sampleBytes], 255),
+                6 => new Color32(row[source], row[source + sampleBytes], row[source + 2 * sampleBytes], row[source + 3 * sampleBytes]),
                 _ => throw new NotSupportedException($"PNG color type {colorType} is not supported.")
             };
         }

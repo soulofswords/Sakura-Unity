@@ -177,7 +177,28 @@ namespace Mmd.Tests
             }
         }
 
-        [TestCase(16, 6, 0, "bit depth 16")]
+        [TestCase(0)]
+        [TestCase(2)]
+        [TestCase(6)]
+        public void SixteenBitPngKeepsColorAndAlphaAfterUnfiltering(byte colorType)
+        {
+            int channels = colorType == 0 ? 1 : colorType == 2 ? 3 : 4;
+            byte[] first = { 0x20, 0x90, 0x50, 0x99, 0x70, 0x88, 0xb0, 0x11 };
+            // A Sub-filtered row with two equal samples tests the full 16-bit pixel stride.
+            var row = new byte[1 + 2 * channels * 2];
+            row[0] = 1;
+            Array.Copy(first, 0, row, 1, channels * 2);
+            var texture = MmdPngDecoder.Decode(CreatePng(2, 1, row, bitDepth: 16, colorType: colorType), "16-bit-png");
+            try
+            {
+                var expected = colorType == 0 ? new Color32(0x20, 0x20, 0x20, 0xff)
+                    : new Color32(0x20, 0x50, 0x70, colorType == 6 ? (byte)0xb0 : (byte)0xff);
+                Assert.That(texture.GetPixels32(), Is.EqualTo(new[] { expected, expected }));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(texture); }
+        }
+
+        [TestCase(4, 6, 0, "bit depth 4")]
         [TestCase(8, 3, 0, "color type 3")]
         [TestCase(8, 6, 1, "interlace")]
         public void UnsupportedPngModesAreRejectedBeforeInflation(
