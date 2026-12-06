@@ -1,5 +1,9 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Security.Cryptography;
 using Newtonsoft.Json.Linq;
+using UnityEngine.Networking;
 
 namespace Sakura.Unity
 {
@@ -26,6 +30,25 @@ namespace Sakura.Unity
         public static bool Configured(string host, string token) =>
             NormalizeHost(host) != null && (token ?? "").Trim().Length >= 16;
 
+        public static IEnumerable<JObject> SavedDesktops(JObject preferences)
+        {
+            if (preferences["paired_desktops"] is JArray saved)
+                return saved.OfType<JObject>();
+            return new[] { "companion", "vtuber" }
+                .Where(kind => preferences["paired_" + kind] is JObject)
+                .Select(kind => { var entry = (JObject)preferences["paired_" + kind].DeepClone(); entry["edition"] = kind; return entry; });
+        }
+
+        public static void RememberDesktop(JObject preferences, string edition, string host, string fingerprint, string token)
+        {
+            var entries = SavedDesktops(preferences).Where(entry => (string)entry["host"] != host).Take(7).ToArray();
+            preferences["paired_desktops"] = new JArray(new JObject
+            { ["edition"] = edition, ["host"] = host, ["fingerprint"] = fingerprint, ["token"] = token });
+            foreach (var entry in entries) ((JArray)preferences["paired_desktops"]).Add(entry.DeepClone());
+            preferences.Remove("paired_companion");
+            preferences.Remove("paired_vtuber");
+        }
+
         public static SakuraMobileTransport Select(bool preferDesktop, bool configured) =>
             preferDesktop && configured ? SakuraMobileTransport.DesktopBackend : SakuraMobileTransport.DirectCloud;
 
@@ -47,6 +70,40 @@ namespace Sakura.Unity
             return normalized == null || string.IsNullOrEmpty(route) ? null : normalized + route;
         }
 
+        public static string NormalizeFingerprint(string value)
+        {
+            value = (value ?? "").Replace(":", "").Trim().ToLowerInvariant();
+            return value.Length == 64 && System.Text.RegularExpressions.Regex.IsMatch(value, @"\A[0-9a-f]{64}\z") ? value : null;
+        }
+
+        public static UnityWebRequest PairedRequest(string endpoint, string fingerprint, string token, JObject body = null)
+        {
+            var request = new UnityWebRequest(endpoint, body == null ? "GET" : "POST");
+            request.redirectLimit = 0;
+            request.timeout = 30;
+            request.downloadHandler = new DownloadHandlerBuffer();
+            request.certificateHandler = new PinnedCertificate(fingerprint);
+            if (body != null)
+            {
+                request.uploadHandler = new UploadHandlerRaw(System.Text.Encoding.UTF8.GetBytes(body.ToString(Newtonsoft.Json.Formatting.None)));
+                request.SetRequestHeader("Content-Type", "application/json");
+            }
+            if (!string.IsNullOrWhiteSpace(token)) request.SetRequestHeader(AuthorizationHeader, "Bearer " + token);
+            return request;
+        }
+
+        private sealed class PinnedCertificate : CertificateHandler
+        {
+            private readonly string expected;
+            public PinnedCertificate(string fingerprint) { expected = NormalizeFingerprint(fingerprint); }
+            protected override bool ValidateCertificate(byte[] certificateData)
+            {
+                using var hash = SHA256.Create();
+                return expected != null && certificateData != null &&
+                    string.Equals(BitConverter.ToString(hash.ComputeHash(certificateData)).Replace("-", ""), expected, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
         public static string HistoryEndpoint(string host, int limit) =>
             Endpoint(host, HistoryRoute + "?limit=" + Math.Max(1, Math.Min(limit, 40)));
 
@@ -63,7 +120,7 @@ namespace Sakura.Unity
             JToken root;
             try { root = JToken.Parse(json ?? ""); }
             catch (Newtonsoft.Json.JsonException) { return result; }
-            var messages = root as JArray ?? root["messages"] as JArray;
+            var messages = root as JArray ?? (root as JObject)?["messages"] as JArray;
             if (messages == null) return result;
             foreach (var item in messages)
             {
@@ -90,6 +147,14 @@ namespace Sakura.Unity
             if (status == 429) return "The paired PC is busy. Wait a moment and retry.";
             if (status >= 500) return "The paired PC could not answer. Check that Sakura is running and retry.";
             return status == 0 ? "Could not reach the paired PC. Check the address, Wi-Fi and TLS certificate." : "The paired PC request failed (HTTP " + status + ").";
+        }
+
+        public static string ModelTransferError(long status)
+        {
+            if (status == 404) return "The PC model package is no longer available. Request the character again.";
+            if (status >= 500) return "The paired PC could not send the model. Keep Sakura open and try again.";
+            if (status == 0) return null;
+            return BackendError(status);
         }
     }
 }

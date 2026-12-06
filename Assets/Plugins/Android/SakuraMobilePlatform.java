@@ -2,6 +2,10 @@ package app.sakura.unity;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.graphics.Bitmap;
+import android.media.FaceDetector;
 import android.app.Fragment;
 import android.os.Bundle;
 import android.speech.SpeechRecognizer;
@@ -14,6 +18,13 @@ import android.speech.tts.UtteranceProgressListener;
 import android.util.Base64;
 import java.security.KeyStore;
 import java.util.Locale;
+import java.util.HashSet;
+import java.util.List;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -28,7 +39,68 @@ public final class SakuraMobilePlatform {
     private static TextToSpeech speech;
     private static SpeechRecognizer recognizer;
     private static String receiver = "Sakura Mobile";
+    private static final AtomicBoolean trackingFrame = new AtomicBoolean();
+    private static final Executor trackingWorker = Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "Sakura face tracking");
+        thread.setDaemon(true);
+        return thread;
+    });
     private static void send(String method, String message) { UnityPlayer.UnitySendMessage(receiver, method, message); }
+
+    public static String launcherApps(Activity activity) throws Exception {
+        PackageManager manager = activity.getPackageManager();
+        Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        List<ResolveInfo> results = manager.queryIntentActivities(launcher, 0);
+        results.sort(new ResolveInfo.DisplayNameComparator(manager));
+        JSONArray apps = new JSONArray();
+        HashSet<String> added = new HashSet<>();
+        for (ResolveInfo result : results) {
+            String name = result.activityInfo.packageName;
+            if (activity.getPackageName().equals(name) || !added.add(name)) continue;
+            apps.put(new JSONObject().put("package", name).put("label", result.loadLabel(manager).toString()));
+        }
+        return apps.toString();
+    }
+
+    public static void openApp(Activity activity, String packageName, boolean showSettings) {
+        activity.runOnUiThread(() -> {
+            try {
+                Intent launch = activity.getPackageManager().getLaunchIntentForPackage(packageName);
+                if (launch == null) {
+                    send("OnImportError", "This app is no longer available.");
+                    return;
+                }
+                if (showSettings)
+                    launch = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            android.net.Uri.fromParts("package", packageName, null));
+                activity.startActivity(launch);
+            } catch (RuntimeException error) {
+                send("OnImportError", "Android could not open this app.");
+            }
+        });
+    }
+
+    public static void trackFace(Activity activity, int[] pixels, int width, int height, int generation) {
+        if (width != 160 || height != 160 || pixels == null || pixels.length != width * height ||
+                !trackingFrame.compareAndSet(false, true)) return;
+        trackingWorker.execute(() -> {
+            Bitmap image = null;
+            try {
+                image = Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565);
+                image.setPixels(pixels, 0, width, 0, 0, width, height);
+                FaceDetector.Face[] faces = new FaceDetector.Face[1];
+                int found = new FaceDetector(width, height, 1).findFaces(image, faces);
+                if (found == 0 || faces[0].confidence() < FaceDetector.Face.CONFIDENCE_THRESHOLD) return;
+                send("OnFacePose", generation + "," + faces[0].pose(FaceDetector.Face.EULER_X) + "," +
+                        faces[0].pose(FaceDetector.Face.EULER_Y) + "," + faces[0].pose(FaceDetector.Face.EULER_Z));
+            } catch (RuntimeException ignored) {
+                send("OnFacePose", generation + ",unavailable");
+            } finally {
+                if (image != null) image.recycle();
+                trackingFrame.set(false);
+            }
+        });
+    }
 
     private static SecretKey key() throws Exception {
         KeyStore store = KeyStore.getInstance("AndroidKeyStore");
@@ -90,13 +162,16 @@ public final class SakuraMobilePlatform {
 
     public static void stop(Activity activity) { activity.runOnUiThread(() -> { if (speech != null) speech.stop(); }); }
 
-    public static void listen(Activity activity, String language, String target) {
-        receiver = target;
+    public static void listen(Activity activity, String language, String target, int revision) {
         activity.runOnUiThread(() -> {
-            if (!SpeechRecognizer.isRecognitionAvailable(activity)) { send("OnRecognitionError", "Speech recognition is unavailable on this phone."); return; }
-            if (recognizer != null) { recognizer.cancel(); recognizer.destroy(); }
-            recognizer = SpeechRecognizer.createSpeechRecognizer(activity);
-            recognizer.setRecognitionListener(new RecognitionListener() {
+            clearRecognizer();
+            if (!SpeechRecognizer.isRecognitionAvailable(activity)) {
+                UnityPlayer.UnitySendMessage(target, "OnRecognitionError", revision + ":Speech recognition is unavailable on this phone.");
+                return;
+            }
+            SpeechRecognizer session = SpeechRecognizer.createSpeechRecognizer(activity);
+            recognizer = session;
+            session.setRecognitionListener(new RecognitionListener() {
                 @Override public void onReadyForSpeech(Bundle b) { }
                 @Override public void onBeginningOfSpeech() { }
                 @Override public void onRmsChanged(float rms) { }
@@ -104,21 +179,33 @@ public final class SakuraMobilePlatform {
                 @Override public void onEndOfSpeech() { }
                 @Override public void onPartialResults(Bundle b) { }
                 @Override public void onEvent(int event, Bundle b) { }
-                @Override public void onError(int error) { send("OnRecognitionError", "Speech recognition stopped (" + error + "). Tap Mic to retry."); }
+                private void complete(String method, String text) {
+                    if (recognizer != session) return;
+                    recognizer = null;
+                    session.destroy();
+                    UnityPlayer.UnitySendMessage(target, method, revision + ":" + text);
+                }
+                @Override public void onError(int error) { complete("OnRecognitionError", "Speech recognition stopped (" + error + "). Try again."); }
                 @Override public void onResults(Bundle b) {
                     java.util.ArrayList<String> results = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    if (results != null && !results.isEmpty()) send("OnTranscript", results.get(0));
-                    else send("OnRecognitionError", "No speech was recognised. Tap Mic to retry.");
+                    if (results != null && !results.isEmpty()) complete("OnTranscript", results.get(0));
+                    else complete("OnRecognitionError", "No speech was recognised. Try again.");
                 }
             });
             Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "Hindi".equals(language) ? "hi-IN" : "Japanese".equals(language) ? "ja-JP" : "en-IN");
-            recognizer.startListening(intent);
+            session.startListening(intent);
         });
     }
 
-    public static void stopListening(Activity activity) { activity.runOnUiThread(() -> { if (recognizer != null) { recognizer.cancel(); recognizer.destroy(); recognizer = null; } }); }
+    private static void clearRecognizer() {
+        SpeechRecognizer session = recognizer;
+        recognizer = null;
+        if (session != null) { session.cancel(); session.destroy(); }
+    }
+
+    public static void stopListening(Activity activity) { activity.runOnUiThread(SakuraMobilePlatform::clearRecognizer); }
 
     public static void chooseModel(Activity activity, String target) {
         receiver = target;
@@ -161,7 +248,8 @@ public final class SakuraMobilePlatform {
                         }
                         name = name.replaceAll("[/\\\\]", "_");
                         String lower = name.toLowerCase(Locale.ROOT);
-                        if (!lower.endsWith(".zip") && !lower.endsWith(".vrm")) throw new java.io.IOException("Choose a complete Live2D ZIP or VRM file.");
+                        if (!lower.endsWith(".zip") && !lower.endsWith(".vrm") && !lower.endsWith(".pmx"))
+                            throw new java.io.IOException("Choose a VRM or PMX file, or a ZIP with the model and its textures.");
                         staging = new File(activity.getCacheDir(), "sakura-import-" + java.util.UUID.randomUUID());
                         if (!staging.mkdir()) throw new java.io.IOException("Cannot create import folder");
                         File file = new File(staging, name);
