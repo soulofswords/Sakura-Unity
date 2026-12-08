@@ -32,11 +32,23 @@ namespace Sakura.Unity
         Color savedBackground;
         int savedCullingMask;
         bool savedHdr, savedMsaa, savedPostProcessing;
+        int savedAntiAliasing; bool antiAliasingSaved;
         UniversalAdditionalCameraData cameraData;
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
         [StructLayout(LayoutKind.Sequential)] struct Margins { public int left, right, top, bottom; }
         delegate bool EnumWindowsCallback(IntPtr window, IntPtr parameter);
         [DllImport("dwmapi.dll")] static extern int DwmExtendFrameIntoClientArea(IntPtr window, ref Margins margins);
+        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+        // Extending the frame is not enough on Windows 11: DWM keeps painting the extended area with the
+        // accent-coloured frame (a solid blue box), so the non-client rendering policy is re-asserted.
+        static int ApplyDwmAlpha(IntPtr window)
+        {
+            var margins = new Margins { left = -1, right = -1, top = -1, bottom = -1 };
+            int result = DwmExtendFrameIntoClientArea(window, ref margins);
+            int ncRendering = 1; // DWMNCRP_ENABLED
+            DwmSetWindowAttribute(window, 2, ref ncRendering, sizeof(int));
+            return result;
+        }
         [DllImport("dwmapi.dll")] static extern int DwmIsCompositionEnabled([MarshalAs(UnmanagedType.Bool)] out bool enabled);
         [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsCallback callback, IntPtr parameter);
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
@@ -110,13 +122,14 @@ namespace Sakura.Unity
             {
                 var mainCamera = Camera.main;
                 if (mainCamera == null || mainCamera.targetTexture != null) throw new InvalidOperationException("The screen camera is unavailable for transparent presentation.");
-                var margins = new Margins { left = -1, right = -1, top = -1, bottom = -1 };
-                int result = DwmExtendFrameIntoClientArea(handle, ref margins);
+                int result = ApplyDwmAlpha(handle);
                 if (result < 0) throw new InvalidOperationException("Windows could not enable DWM alpha (0x" + result.ToString("X8") + ").");
                 CaptureCamera(mainCamera);
                 mainCamera.clearFlags = CameraClearFlags.SolidColor; mainCamera.backgroundColor = Color.clear;
                 // The avatar and stage are displayed by UI render textures; hidden world geometry must stay outside the screen pass.
                 mainCamera.cullingMask = 0; mainCamera.allowHDR = false; mainCamera.allowMSAA = false;
+                // An anti-aliased backbuffer resolves to alpha 1, which makes the window a solid box.
+                savedAntiAliasing = QualitySettings.antiAliasing; QualitySettings.antiAliasing = 0;
                 if (cameraData != null) cameraData.renderPostProcessing = false;
                 Transparent = true;
                 transparentWidth = Screen.width; transparentHeight = Screen.height; lastFullScreenMode = Screen.fullScreenMode;
@@ -132,7 +145,7 @@ namespace Sakura.Unity
         void CaptureCamera(Camera camera)
         {
             transparencyCamera = camera; savedClearFlags = camera.clearFlags; savedBackground = camera.backgroundColor;
-            savedCullingMask = camera.cullingMask; savedHdr = camera.allowHDR; savedMsaa = camera.allowMSAA;
+            savedCullingMask = camera.cullingMask; savedHdr = camera.allowHDR; savedMsaa = camera.allowMSAA; antiAliasingSaved = true;
             cameraData = camera.GetComponent<UniversalAdditionalCameraData>(); if (cameraData != null) savedPostProcessing = cameraData.renderPostProcessing;
         }
         void DisableTransparency()
@@ -150,6 +163,7 @@ namespace Sakura.Unity
                 transparencyCamera.cullingMask = savedCullingMask; transparencyCamera.allowHDR = savedHdr; transparencyCamera.allowMSAA = savedMsaa;
                 if (cameraData != null) cameraData.renderPostProcessing = savedPostProcessing;
             }
+            if (antiAliasingSaved) { QualitySettings.antiAliasing = savedAntiAliasing; antiAliasingSaved = false; }
             transparencyCamera = null; cameraData = null; Transparent = false;
         }
         public JObject NativeWindowState()
@@ -175,8 +189,7 @@ namespace Sakura.Unity
             if (!transparencyAgentMode && (Screen.fullScreenMode != lastFullScreenMode || !Transparent)) RefreshTransparency();
             if (Transparent && (transparentWidth != Screen.width || transparentHeight != Screen.height))
             {
-                var margins = new Margins { left = -1, right = -1, top = -1, bottom = -1 };
-                if (DwmExtendFrameIntoClientArea(handle, ref margins) < 0) { DisableTransparency(); Status = "DWM alpha could not resume after the window resized."; Changed?.Invoke(); }
+                if (ApplyDwmAlpha(handle) < 0) { DisableTransparency(); Status = "DWM alpha could not resume after the window resized."; Changed?.Invoke(); }
                 transparentWidth = Screen.width; transparentHeight = Screen.height;
             }
 #endif

@@ -67,6 +67,8 @@ namespace Sakura.Unity
             avatarCamera.cullingMask = 1 << 30;
             avatarCamera.fieldOfView = 30;
             avatarCamera.allowMSAA = true;
+            // HDR resolves force an opaque alpha, which turns the transparent window into a solid box.
+            avatarCamera.allowHDR = false;
             avatarCamera.nearClipPlane = .01f;
             avatarCamera.farClipPlane = 100;
             // The model lives on layer 30 and must only be drawn by this viewport camera,

@@ -186,7 +186,7 @@ TextField > .unity-text-field__label { min-width:0; font-size:12px; color:var(--
 .status { font-size:12px; color:var(--muted); padding:7px 13px; background-color:var(--card); border-width:1px; border-color:var(--line); border-radius:20px; flex-shrink:1; max-height:90px; overflow:hidden; }
 .short .dock { top:20px; bottom:70px; width:43px; }
 .short .dock-button { width:43px; height:43px; min-height:43px; padding:10px; border-radius:22px; margin-bottom:8px; }
-.compact .dock { left:10px; width:44px; }
+.compact .dock { left:10px; width:54px; }
 .compact .dock-button { width:44px; height:44px; min-height:44px; padding:10px; border-radius:22px; }
 .short .dock-icon, .compact .dock-icon { width:20px; height:20px; }
 .short .dock-icon.dock-picture-icon { width:43px; height:43px; }
@@ -195,9 +195,14 @@ TextField > .unity-text-field__label { min-width:0; font-size:12px; color:var(--
 .compact .panel { width:auto; left:84px; right:10px; bottom:300px; }
 .compact .chat { left:74px; right:12px; width:auto; bottom:170px; }
 .compact.compact-chat-collapsed .chat { display:none; }
-.compact .footer { left:74px; right:12px; bottom:70px; flex-wrap:wrap; }
+.compact .footer { left:74px; right:12px; bottom:70px; flex-direction:column; align-items:flex-start; }
 .compact .footer .status { width:100%; flex-basis:100%; max-height:34px; margin-bottom:6px; white-space:nowrap; text-overflow:ellipsis; }
-.compact .footer Button { min-height:30px; padding:6px 8px; margin:0 6px 4px 0; font-size:11px; }
+.compact .footer Button { min-height:40px; padding:9px 15px; margin:0 8px 6px 0; font-size:13px; }
+.compact .dock-button { width:54px; height:54px; min-height:54px; padding:13px; border-radius:27px; margin-bottom:10px; }
+.compact .dock-icon { width:24px; height:24px; }
+.compact .dock-icon.dock-picture-icon { width:54px; height:54px; }
+.compact .quick-settings { width:46px; height:46px; min-height:46px; border-radius:23px; }
+.quick-controls Button { width:54px; height:54px; min-height:54px; border-radius:27px; }
 .compact.vtuber .panel { bottom:160px; }
 .compact.vtuber .footer { right:10px; bottom:14px; }
 .controls-hidden .quick-controls, .controls-hidden .quick-settings { display:none; }

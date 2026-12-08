@@ -62,8 +62,10 @@
 .studio.labeled-navigation .dock-hover-label { display: none; }
 .studio.labeled-navigation .chat, .studio.labeled-navigation .footer { left: 188px; }
 .compact .dock-label { display: none; }
-.studio.compact .dock { width: 48px; left: 8px; padding-left: 2px; padding-right: 2px; bottom: 96px; }
-.studio.compact .dock .dock-button { width: 40px; }
+.studio.compact .dock { width: 60px; left: 8px; padding-left: 2px; padding-right: 2px; bottom: 96px; }
+.studio.compact .dock .dock-button { width: 54px; height: 54px; min-height: 54px; padding: 12px; border-radius: 27px; margin-bottom: 6px; }
+.studio.compact .dock .dock-icon { width: 26px; height: 26px; }
+.studio.compact .dock .dock-picture-icon { width: 54px; height: 54px; }
 .studio .panel { border-radius: 18px; padding-bottom: 13px; }
 .studio .panel-header { padding: 14px 17px; }
 .studio .panel-title { font-size: 22px; -unity-font-style: bold; }

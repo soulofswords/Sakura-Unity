@@ -29,7 +29,10 @@ UninstallDisplayIcon={app}\{#Executable}
 SetupIconFile={#Payload}\Sakura\launcher\{#IconFile}
 OutputBaseFilename=Sakura-{#Edition}-Setup-Windows-x64
 WizardStyle=modern
-Compression=lzma2/fast
+#ifndef Comp
+  #define Comp "lzma2/fast"
+#endif
+Compression={#Comp}
 SolidCompression=yes
 
 [Files]

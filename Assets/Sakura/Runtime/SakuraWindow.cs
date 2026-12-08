@@ -338,6 +338,18 @@ namespace Sakura.Unity
             Application.Quit();
         }
 
+        public bool Topmost { get; private set; }
+        /// <summary>Keeps the compact companion widget above every other window.</summary>
+        public void SetTopmost(bool on)
+        {
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            if (!IsPlayerWindow(handle)) handle = FindPlayerWindow();
+            if (handle == IntPtr.Zero) return;
+            // HWND_TOPMOST / HWND_NOTOPMOST without moving or resizing the window.
+            SetWindowPos(handle, new IntPtr(on ? -1 : -2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+#endif
+            Topmost = on;
+        }
         public void Minimize(bool compactCompanion = false)
         {
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
@@ -350,6 +362,7 @@ namespace Sakura.Unity
             SetWindowPos(handle, IntPtr.Zero, Math.Max(work.left, work.right - width - 12),
                 Math.Max(work.top, work.bottom - height - 12), width, height, 0x0004 | 0x0010);
             ApplyBorderless();
+            SetTopmost(true);
 #endif
         }
         public void SetStartupChooser(bool visible)
@@ -394,7 +407,7 @@ namespace Sakura.Unity
         public void Maximize()
         {
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
-            if(handle != IntPtr.Zero) { ShowWindow(handle,IsZoomed(handle) ? 9 : 3); ApplyBorderless(); }
+            if(handle != IntPtr.Zero) { ShowWindow(handle,IsZoomed(handle) ? 9 : 3); ApplyBorderless(); SetTopmost(false); }
 #else
             if(!Application.isEditor) Screen.fullScreen = !Screen.fullScreen;
 #endif

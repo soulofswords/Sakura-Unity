@@ -18,8 +18,10 @@ namespace Sakura.Unity
         public bool IsVtuberEdition => vtuberEdition;
         public bool ControlsHidden { get; private set; }
         private bool characterOnly;
+        private bool widgetTransparency;
         public event Action PanelsHidden;
         private VisualElement root, panel, panelBody, dock;
+        private PanelSettings panelSettings;
         private Label badge, heading, status, stageMessage;
         private Label panelEdition;
         private Label captureStatus;
@@ -111,13 +113,17 @@ namespace Sakura.Unity
             var document = GetComponent<UIDocument>();
             if (document == null) document = gameObject.AddComponent<UIDocument>();
             if (document.panelSettings == null) document.panelSettings = ScriptableObject.CreateInstance<PanelSettings>();
-            var panelSettings = document.panelSettings;
+            panelSettings = document.panelSettings;
             panelSettings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("Sakura/StudioTheme");
             panelSettings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
             panelSettings.referenceResolution = new Vector2Int(1280, 800);
             panelSettings.screenMatchMode = PanelScreenMatchMode.MatchWidthOrHeight;
             panelSettings.match = .5f;
             panelSettings.scale = 1;
+            // A transparent window needs the panel to wipe the framebuffer to a see-through colour;
+            // otherwise stale opaque pixels survive wherever nothing is drawn.
+            panelSettings.clearColor = true;
+            panelSettings.colorClearValue = Color.clear;
             root = document.rootVisualElement;
             root.Clear(); root.AddToClassList("studio");
             root.style.unityFontDefinition = FontDefinition.FromFont(Resources.Load<Font>("Sakura/Fonts/DMSans") ?? Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"));
@@ -238,12 +244,23 @@ namespace Sakura.Unity
                 {
                     ClosePanel();
                     root.AddToClassList("compact-chat-collapsed");
+                    // The docked companion widget floats over other windows as just the character.
+                    widgetTransparency = !nativeWindow.TransparencyRequested;
+                    if (widgetTransparency)
+                    {
+                        nativeWindow.SetTransparent(true);
+                        if (nativeWindow.Transparent) SetCharacterOnly(true);
+                    }
                 }
                 nativeWindow.Minimize(compact);
             }, windows);
             minimize.AddToClassList("window-button");
             LocalizeTooltip(minimize, "studio.minimize", "Minimize");
-            var resize = Button("□", nativeWindow.Maximize, windows);
+            var resize = Button("□", () =>
+            {
+                nativeWindow.Maximize();
+                LeaveCompanionWidget();
+            }, windows);
             resize.AddToClassList("window-button");
             void UpdateResizeTooltip() => resize.tooltip = nativeWindow.IsMaximized
                 ? SakuraLocalization.L("studio.restoreWindow", "Restore")
@@ -327,7 +344,20 @@ namespace Sakura.Unity
             ClosePanel();
             root.RegisterCallback<GeometryChangedEvent>(args =>
             {
-                bool compact = args.newRect.width < 760;
+                // Compare against the physical window, not the panel rect: ScaleWithScreenSize can
+                // resolve to a panel wider than the window, which would keep the compact layout off
+                // exactly when it is needed and clip the right edge of the UI.
+                bool compact = Screen.width < 900;
+                // A phone-sized window scales the whole panel to about half size, which leaves the
+                // dock and footer buttons too small to hit; below that width one pixel is one pixel.
+                if (panelSettings != null)
+                {
+                    var mode = compact ? PanelScaleMode.ConstantPixelSize : PanelScaleMode.ScaleWithScreenSize;
+                    if (panelSettings.scaleMode != mode) panelSettings.scaleMode = mode;
+                    // Constant pixel size at scale 1 keeps the layout inside the window; anything
+                    // above one enlarges the panel past the window and clips the right half.
+                    if (compact && !Mathf.Approximately(panelSettings.scale, 1f)) panelSettings.scale = 1f;
+                }
                 if (compact != root.ClassListContains("compact"))
                     root.EnableInClassList("compact-chat-collapsed", compact);
                 root.EnableInClassList("compact", compact);
@@ -604,6 +634,17 @@ namespace Sakura.Unity
             var icon = new Image { image = Resources.Load<Texture2D>("Sakura/Icons/settings"), pickingMode = PickingMode.Ignore }; icon.style.width = icon.style.height = 20; settings.Add(icon);
             UpdateMicrophone(voice.Listening);
         }
+        /// <summary>Undoes the transparency the docked widget turns on, so the full window comes back opaque.</summary>
+        private void LeaveCompanionWidget()
+        {
+            if (!widgetTransparency) return;
+            widgetTransparency = false;
+            if (!nativeWindow.Transparent) return;
+            SetCharacterOnly(false);
+            nativeWindow.SetTransparent(false);
+            SetStatus(nativeWindow.Status);
+        }
+
         private void ToggleTransparency()
         {
             nativeWindow.SetTransparent(!nativeWindow.TransparencyRequested);
@@ -1097,6 +1138,7 @@ namespace Sakura.Unity
             else if (name == "Screen & games")
             {
                 screenFeatures ??= GetComponent<SakuraScreenFeatures>() ?? gameObject.AddComponent<SakuraScreenFeatures>();
+                if (CurrentMode == "Companion") new SakuraReaderPanel(backend, panelBody);
                 screenFeatures.BuildPanel(backend, panelBody);
             }
             else if (name == "Memory & privacy") BuildMemoryPrivacy();

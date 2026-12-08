@@ -15,7 +15,7 @@ namespace Sakura.Unity
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Install()
         {
-            if (Environment.GetCommandLineArgs().Any(arg => arg is "--sakura-verify" or "--sakura-verify-avatar-speech"))
+            if (Environment.GetCommandLineArgs().Any(arg => arg is "--sakura-verify" or "--sakura-verify-avatar-speech" or "--sakura-verify-compact"))
                 new GameObject("Owned preview verification").AddComponent<SakuraPlayerVerification>();
             else if (Environment.GetCommandLineArgs().Contains("--sakura-frame-sample"))
                 new GameObject("Frame timing sampler").AddComponent<SakuraPlayerVerification>();
@@ -58,6 +58,27 @@ namespace Sakura.Unity
             while ((studio = FindFirstObjectByType<SakuraStudio>()) == null && Time.realtimeSinceStartup < deadline) yield return null;
             yield return null;
             if (studio == null) { report["error"] = "Studio did not start."; Finish(report, folder); yield break; }
+            if (Environment.GetCommandLineArgs().Contains("--sakura-verify-compact"))
+            {
+                var nativeWindow = studio.GetComponent<SakuraWindow>();
+                var document = studio.GetComponent<UIDocument>();
+                var ui = document.rootVisualElement;
+                var rows = new JArray();
+                foreach (var width in new[] { 980, 800, 700, 620, 560, 480, 430 })
+                {
+                    Screen.SetResolution(width, 820, FullScreenMode.Windowed);
+                    yield return new WaitForSecondsRealtime(1.4f);
+                    rows.Add(WindowRow(nativeWindow, ui, document, width, "before"));
+                    ToggleCharacter(studio); yield return new WaitForSecondsRealtime(1.2f);
+                    rows.Add(WindowRow(nativeWindow, ui, document, width, "transparent"));
+                    yield return Shot(folder, "compact-" + width + ".png");
+                    ToggleCharacter(studio); yield return new WaitForSecondsRealtime(1f);
+                }
+                report["compactRows"] = rows;
+                File.WriteAllText(Path.Combine(folder, "compact-window.json"), report.ToString());
+                Application.Quit();
+                yield break;
+            }
             if (Environment.GetCommandLineArgs().Contains("--sakura-verify-avatar-speech"))
             {
                 var speechBackend = studio.GetComponent<SakuraBackend>();
@@ -284,6 +305,22 @@ namespace Sakura.Unity
             report["lipEnvelopePeak"] = peak;
             report["speechMouthApplied"] = applied;
             if (expressive) report["speechExpressionApplied"] = moodApplied;
+        }
+        static void ToggleCharacter(SakuraStudio studio) =>
+            typeof(SakuraStudio).GetMethod("ToggleCharacterOnly", BindingFlags.NonPublic | BindingFlags.Instance)?.Invoke(studio, null);
+        static JObject WindowRow(SakuraWindow window, VisualElement ui, UIDocument document, int width, string phase)
+        {
+            var settings = document.panelSettings;
+            return new JObject
+            {
+                ["width"] = width, ["phase"] = phase, ["screen"] = Screen.width,
+                ["panelWidth"] = (int)ui.layout.width, ["panelHeight"] = (int)ui.layout.height,
+                ["scale"] = settings == null ? 0 : Math.Round(settings.scale, 3),
+                ["scaleMode"] = settings == null ? "none" : settings.scaleMode.ToString(),
+                ["compact"] = ui.ClassListContains("compact"),
+                ["characterOnly"] = ui.ClassListContains("character-only"),
+                ["state"] = window.NativeWindowState()
+            };
         }
         static IEnumerator Shot(string folder, string name)
         {
