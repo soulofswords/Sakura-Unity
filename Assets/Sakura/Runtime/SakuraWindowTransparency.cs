@@ -39,6 +39,16 @@ namespace Sakura.Unity
         delegate bool EnumWindowsCallback(IntPtr window, IntPtr parameter);
         [DllImport("dwmapi.dll")] static extern int DwmExtendFrameIntoClientArea(IntPtr window, ref Margins margins);
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowStyle(IntPtr window, int index);
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] static extern IntPtr SetWindowStyle(IntPtr window, int index, IntPtr value);
+        const long ResizeFrame = 0x00040000L; // WS_THICKFRAME
+        static void SetResizeFrame(IntPtr window, bool enabled)
+        {
+            long style = GetWindowStyle(window, -16).ToInt64();
+            if (((style & ResizeFrame) != 0) == enabled) return;
+            SetWindowStyle(window, -16, new IntPtr(enabled ? style | ResizeFrame : style & ~ResizeFrame));
+            SetWindowPos(window, IntPtr.Zero, 0, 0, 0, 0, 0x0020 | 0x0001 | 0x0002 | 0x0004 | 0x0010);
+        }
         // Extending the frame is not enough on Windows 11: DWM keeps painting the extended area with the
         // accent-coloured frame (a solid blue box), so the non-client rendering policy is re-asserted.
         static int ApplyDwmAlpha(IntPtr window)
@@ -47,6 +57,9 @@ namespace Sakura.Unity
             int result = DwmExtendFrameIntoClientArea(window, ref margins);
             int ncRendering = 1; // DWMNCRP_ENABLED
             DwmSetWindowAttribute(window, 2, ref ncRendering, sizeof(int));
+            // Windows 11 paints a light frame around every resizable window, which reads as a white
+            // outline on the see-through widget. It is not resizable, so the sizing frame is dropped.
+            SetResizeFrame(window, false);
             return result;
         }
         [DllImport("dwmapi.dll")] static extern int DwmIsCompositionEnabled([MarshalAs(UnmanagedType.Bool)] out bool enabled);
@@ -155,6 +168,7 @@ namespace Sakura.Unity
             {
                 var margins = new Margins();
                 DwmExtendFrameIntoClientArea(handle, ref margins);
+                SetResizeFrame(handle, true);
             }
 #endif
             if (transparencyCamera != null)
