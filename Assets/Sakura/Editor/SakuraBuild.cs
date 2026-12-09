@@ -29,6 +29,11 @@ namespace Sakura.Unity.Editor
             BuildWindows("companion");
         }
 
+        public static void BuildVTuber()
+        {
+            BuildWindows("vtuber");
+        }
+
         public static void BuildBothMac()
         {
             BuildUnixDesktop("companion", BuildTarget.StandaloneOSX);
