@@ -527,7 +527,7 @@ namespace Sakura.Unity
             });
         }
 
-        private void BuildTranslation(VisualElement parent)
+        private void BuildTranslation(VisualElement parent, Action openAiSettings)
         {
             var card = new VisualElement();
             card.AddToClassList("card");
@@ -551,10 +551,14 @@ namespace Sakura.Unity
             card.Add(content);
             var copy = new Button(() => GUIUtility.systemCopyBuffer = translationText) { text = "Copy English translation" };
             card.Add(copy);
+            var ai = openAiSettings == null ? null : new Button(openAiSettings) { text = "Open AI settings" };
+            if (ai != null) card.Add(ai);
             void Refresh()
             {
                 toggle.text = translating ? "Stop translation" : "Translate screen to English";
                 status.text = translationStatus;
+                if (ai != null) ai.style.display = translationStatus.IndexOf("vision model", StringComparison.OrdinalIgnoreCase) >= 0 && !translating
+                    ? DisplayStyle.Flex : DisplayStyle.None;
                 content.text = translationText;
                 copy.SetEnabled(!string.IsNullOrEmpty(translationText));
             }
@@ -577,10 +581,10 @@ namespace Sakura.Unity
                 (GameActive ? gameForeground : Time.unscaledTime - lastDirectReply >= 30)) React(false);
         }
 
-        public void BuildPanel(SakuraBackend owner, VisualElement parent)
+        public void BuildPanel(SakuraBackend owner, VisualElement parent, Action openAiSettings = null)
         {
             backend = owner; voice = GetComponent<SakuraVoice>();
-            BuildTranslation(parent);
+            BuildTranslation(parent, openAiSettings);
             var card = new VisualElement(); card.AddToClassList("card"); parent.Add(card);
             var title = new Label(SakuraLocalization.L("studio.heading.screenGames", "Screen & games")); title.AddToClassList("card-title"); card.Add(title);
             var screen = new Toggle(SakuraLocalization.L("studio.chat.shareDesktop", "Share my desktop with Sakura")); card.Add(screen);

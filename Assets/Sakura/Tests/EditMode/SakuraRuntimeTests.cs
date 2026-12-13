@@ -14,6 +14,151 @@ namespace Sakura.Unity.Tests
     public sealed class SakuraRuntimeTests
     {
         [Test]
+        public void UpdatesNeverOfferXcodeOrTheOtherLinuxEdition()
+        {
+            JObject Asset(string suffix)
+            {
+                string name = "Sakura-v4.0-" + suffix;
+                return new JObject { ["name"] = name, ["size"] = 456, ["state"] = "uploaded",
+                    ["browser_download_url"] = "https://github.com/soulofswords/Sakura-Downloads/releases/download/v4.0/" + name };
+            }
+            var release = new JObject { ["tag_name"] = "v4.0", ["prerelease"] = false, ["draft"] = false,
+                ["assets"] = new JArray(Asset("Mobile-iOS-Xcode-Export.zip"), Asset("VTuber-Linux-x64.tar.gz")) };
+            Assert.That(SakuraUpdates.Resolve(release, "3.0", RuntimePlatform.IPhonePlayer, false).url, Is.Null);
+            Assert.That(SakuraUpdates.Resolve(release, "3.0", RuntimePlatform.LinuxPlayer, false).url, Is.Null);
+            ((JArray)release["assets"]).Add(Asset("Mobile-iOS-unsigned.ipa"));
+            Assert.That(SakuraUpdates.Resolve(release, "3.0", RuntimePlatform.IPhonePlayer, true).url,
+                Does.EndWith("Mobile-iOS-unsigned.ipa"));
+        }
+
+        [TestCase(RuntimePlatform.WindowsPlayer, false, "Companion-Setup-Windows-x64.exe")]
+        [TestCase(RuntimePlatform.WindowsPlayer, true, "VTuber-Setup-Windows-x64.exe")]
+        [TestCase(RuntimePlatform.OSXPlayer, false, "Companion-macOS-arm64.dmg")]
+        [TestCase(RuntimePlatform.OSXPlayer, true, "VTuber-macOS-arm64.dmg")]
+        [TestCase(RuntimePlatform.LinuxPlayer, true, "VTuber-Linux-x64.tar.gz")]
+        [TestCase(RuntimePlatform.LinuxPlayer, false, "Companion-Linux-x64.tar.gz")]
+        [TestCase(RuntimePlatform.Android, false, "Mobile-Android-arm64.apk")]
+        [TestCase(RuntimePlatform.IPhonePlayer, false, "Mobile-iOS-unsigned.ipa")]
+        public void UpdateChoosesOnlyMatchingStablePackage(RuntimePlatform platform, bool vtuber, string suffix)
+        {
+            var name = "Sakura-v3.10-" + suffix;
+            var url = "https://github.com/soulofswords/Sakura-Downloads/releases/download/v3.10/" + name;
+            var asset = new JObject { ["name"] = name, ["size"] = 123, ["state"] = "uploaded", ["browser_download_url"] = url };
+            var release = new JObject { ["tag_name"] = "v3.10", ["prerelease"] = false, ["draft"] = false, ["assets"] = new JArray(asset) };
+            Assert.That(SakuraUpdates.Resolve(release, "3.9.9", platform, vtuber).url, Is.EqualTo(url));
+            Assert.That(SakuraUpdates.Resolve(release, "3.10.0", platform, vtuber).tag, Is.Null);
+            Assert.That(SakuraUpdates.Resolve(release, "4.0", platform, vtuber).url, Is.Null);
+            asset["browser_download_url"] = "https://example.org/" + name;
+            Assert.That(SakuraUpdates.Resolve(release, "3.9", platform, vtuber).url, Is.Null);
+            asset["browser_download_url"] = url;
+            asset["state"] = "starter";
+            Assert.That(SakuraUpdates.Resolve(release, "3.9", platform, vtuber).url, Is.Null);
+            release["assets"] = new JArray();
+            Assert.That(SakuraUpdates.Resolve(release, "3.9", platform, vtuber).url, Is.Null);
+            release["prerelease"] = true;
+            Assert.Throws<System.FormatException>(() => SakuraUpdates.Resolve(release, "3.9", platform, vtuber));
+            release["prerelease"] = false;
+            release["tag_name"] = "v4.0/other";
+            Assert.Throws<System.FormatException>(() => SakuraUpdates.Resolve(release, "3.9", platform, vtuber));
+        }
+
+        [Test]
+        public void EncoderSearchIgnoresWorkingDirectoryAndRelativeEntries()
+        {
+            var folder = Directory.CreateDirectory("encoder-test-" + System.Guid.NewGuid().ToString("N"));
+            string encoder = Path.Combine(folder.FullName, "ffmpeg.exe");
+            try
+            {
+                File.WriteAllBytes(encoder, System.Array.Empty<byte>());
+                string relative = Path.PathSeparator + folder.Name;
+                Assert.That(SakuraOutput.FindEncoder(relative, true), Is.Empty);
+                Assert.That(SakuraOutput.FindEncoder(relative + Path.PathSeparator + folder.FullName, true), Is.EqualTo(encoder));
+            }
+            finally { File.Delete(encoder); folder.Delete(); }
+        }
+
+        [Test]
+        public void CameraStopCancelsInFlightSessionEvenWhenSourceIsUnchanged()
+        {
+            var root = new GameObject("Camera session");
+            try
+            {
+                var tracking = root.AddComponent<SakuraTracking>();
+                var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                var session = new System.Threading.CancellationTokenSource();
+                var token = session.Token;
+                var field = typeof(SakuraTracking).GetField("cameraSession", flags);
+                field.SetValue(tracking, session);
+                typeof(SakuraTracking).GetMethod("StopCamera", flags).Invoke(tracking, null);
+                Assert.That(token.IsCancellationRequested, Is.True);
+                Assert.That(field.GetValue(tracking), Is.Null);
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void TrackingReplaysJointOffsetsUntilTheNextCameraPacket()
+        {
+            var root = new GameObject("Camera sample");
+            try
+            {
+                var chest = new GameObject("chest").transform;
+                chest.SetParent(root.transform);
+                var finger = new GameObject("左親指0").transform;
+                finger.SetParent(root.transform);
+                var owner = root.AddComponent<SakuraTracking>();
+                var rig = root.AddComponent<SakuraTrackingRig>();
+                rig.Initialize(owner);
+                rig.Active = true;
+                var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                var update = typeof(SakuraTrackingRig).GetMethod("Update", flags);
+                var late = typeof(SakuraTrackingRig).GetMethod("LateUpdate", flags);
+                JObject Point(int x, int y) => new JObject { ["x"] = x, ["y"] = y, ["z"] = 0 };
+                var body = new JArray(Enumerable.Range(0, 33).Select(_ => Point(0, 0)));
+                body[12] = Point(1, 1);
+                var hand = new JArray(Enumerable.Range(0, 21).Select(_ => Point(0, 0)));
+                hand[1] = Point(1, 0);
+                hand[2] = Point(1, 1);
+                rig.Accept(new JObject {
+                    ["pose"] = new JObject { ["landmarks"] = body },
+                    ["hands"] = new JArray(new JObject { ["side"] = "left", ["landmarks"] = hand })
+                });
+                for (int i = 0; i < 2; i++)
+                {
+                    update.Invoke(rig, null);
+                    late.Invoke(rig, null);
+                    Assert.That(Quaternion.Angle(chest.localRotation, Quaternion.identity), Is.EqualTo(20).Within(.01));
+                    Assert.That(Quaternion.Angle(finger.localRotation, Quaternion.identity), Is.EqualTo(90).Within(.01));
+                }
+                rig.Accept(null);
+                update.Invoke(rig, null);
+                late.Invoke(rig, null);
+                Assert.That(chest.localRotation, Is.EqualTo(Quaternion.identity));
+                Assert.That(finger.localRotation, Is.EqualTo(Quaternion.identity));
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void TrackingToleratesMissingFaceAndPose()
+        {
+            var root = new GameObject("Tracking test");
+            try
+            {
+                var owner = root.AddComponent<SakuraTracking>();
+                var rig = root.AddComponent<SakuraTrackingRig>();
+                rig.Initialize(owner);
+                var frame = JObject.Parse(@"{""face"":null,""pose"":null,""hands"":[]}");
+                owner.Receive(frame);
+                rig.Accept(frame);
+                rig.Active = true;
+                typeof(SakuraTrackingRig).GetMethod("LateUpdate", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(rig, null);
+                Assert.That(owner.DetectedFaces, Is.Zero);
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
         public void PhoneFacePacketMatchesDesktopRotationAndShapeProtocol()
         {
             Vector3 angles = new Vector3(12f, -24f, 7f);
@@ -485,7 +630,6 @@ namespace Sakura.Unity.Tests
         }
 
         [Test]
-        [Platform("Win")]
         public void LinkedPmxPathsStayInsideTheConfiguredLibrary()
         {
             string folder = Path.Combine(Path.GetTempPath(), System.Guid.NewGuid().ToString("N"));
@@ -502,6 +646,46 @@ namespace Sakura.Unity.Tests
                 Assert.Throws<System.ArgumentException>(() => SakuraAvatarViewport.ResolveCharacterPath(source, "@linked-pmx/avatar.vrm"));
             }
             finally { Directory.Delete(folder, true); }
+        }
+
+        [Test]
+        public void LinkedLive2DPathsAcceptCharactersAndRejectStageAndNetworkPaths()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), System.Guid.NewGuid().ToString("N"));
+            string source = Path.Combine(folder, "Sakura");
+            string library = Path.Combine(folder, "Live2D Library");
+            Directory.CreateDirectory(source);
+            Directory.CreateDirectory(library);
+            var config = Path.Combine(source, "linked-live2d-library.txt");
+            try
+            {
+                File.WriteAllText(config, library);
+                Assert.AreEqual(Path.Combine(library, "Miu", "Avatar.model3.json"),
+                    SakuraAvatarViewport.ResolveCharacterPath(source, "@linked-live2d/Miu/Avatar.model3.json"));
+                Directory.CreateDirectory(Path.Combine(library, "Miu"));
+                File.WriteAllText(Path.Combine(library, "Miu", "Avatar.model3.json"), "{}");
+                const string oldPath = "live2d/Miu/Avatar.model3.json";
+                Assert.AreEqual("@linked-live2d/Miu/Avatar.model3.json", SakuraAvatarViewport.RestoreCharacterReference(source, oldPath));
+                Assert.AreEqual("live2d/Other/Avatar.model3.json",
+                    SakuraAvatarViewport.RestoreCharacterReference(source, "live2d/Other/Avatar.model3.json"));
+                Directory.CreateDirectory(Path.Combine(source, "models", "live2d", "Miu"));
+                File.WriteAllText(Path.Combine(source, "models", oldPath), "{}");
+                Assert.AreEqual(oldPath, SakuraAvatarViewport.RestoreCharacterReference(source, oldPath));
+                Assert.Throws<System.ArgumentException>(() => SakuraAvatarViewport.ResolveCharacterPath(source, "@linked-live2d/items/Avatar.model3.json"));
+                Assert.Throws<System.ArgumentException>(() => SakuraAvatarViewport.ResolveCharacterPath(source, "@linked-live2d/../Avatar.model3.json"));
+                File.WriteAllText(config, "//server/library");
+                Assert.Throws<DirectoryNotFoundException>(() => SakuraAvatarViewport.ResolveCharacterPath(source, "@linked-live2d/Avatar.model3.json"));
+            }
+            finally { Directory.Delete(folder, true); }
+        }
+
+        [Test]
+        public void ModelReferencesRejectCaseVariantSiblingFolders()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "SakuraModelRoot");
+            Assert.Throws<System.ArgumentException>(() => SakuraModelImport.ResolveFile(root, "../sakuramodelroot/entry.model3.json"));
+            Assert.AreEqual(Path.Combine(root, "entry.model3.json"),
+                SakuraModelImport.ResolveFile(root, "textures/../entry.model3.json"));
         }
 
         [Test]

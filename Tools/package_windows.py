@@ -223,7 +223,8 @@ def backend_from_package(source, payload):
         updated_code = len(relative.parts) == 1 and relative.suffix == '.py' and current.is_file()
         yield current if updated_code else prior, name
     yield from ((file, name) for name, file in portable.items())
-    for module in ('agent_computer_use.py', 'booking_workflow.py', 'token_budget_check.py', 'mobile_desktop.py'):
+    for module in ('agent_computer_use.py', 'booking_workflow.py', 'token_budget_check.py', 'mobile_desktop.py',
+                   'live_reader.py', 'overlay_window.py', 'screen_reader.py', 'screen_translation.py'):
         name = f'Sakura/{module}'
         if name not in names and (source / module).is_file():
             yield source / module, name

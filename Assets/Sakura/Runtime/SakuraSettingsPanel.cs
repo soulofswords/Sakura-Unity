@@ -141,6 +141,7 @@ namespace Sakura.Unity
                 }
 #endif
                 var card = Card(SakuraLocalization.L("settings.updates.title", "Updates & reinstall"));
+                SakuraUpdates.For(backend).Attach(card);
                 Check(card, SakuraLocalization.L("settings.updates.keep", "Keep my settings when reinstalling"), "preserve_configuration_on_reinstall");
                 Text(SakuraLocalization.L("settings.updates.keepDescription", "Keep your preferences through app updates and reinstalls. Your imported models, voices and artwork are kept."), "description", card);
                 card = Card(SakuraLocalization.L("settings.backup.title", "Encrypted local backup"));
@@ -262,6 +263,7 @@ namespace Sakura.Unity
                 Field(card, SakuraLocalization.L("settings.ai.cloudKey", "Cloud API key"), "api_key", true); Text(SakuraLocalization.L("settings.ai.keyDescription", "Blank keeps your saved key. Keys are stored by the existing encrypted backend."), "description", card);
                 Field(card, SakuraLocalization.L("settings.ai.geminiModel", "Gemini model"), "gemini_model"); Field(card, SakuraLocalization.L("settings.ai.cloudModel", "Cloud model"), "cloud_model"); Field(card, SakuraLocalization.L("settings.ai.cloudEndpoint", "Cloud endpoint"), "cloud_endpoint");
                 AddCloudModelDiscovery(card);
+                Check(card, SakuraLocalization.L("settings.ai.enableCloudVision", "My cloud model supports images"), "cloud_vision");
                 AddAiConnectionTest(card);
                 card = Card(SakuraLocalization.L("settings.localAi.title", "Local AI"));
                 Field(card, SakuraLocalization.L("settings.localAi.universalModel", "Universal local model"), "ollama_model"); Field(card, SakuraLocalization.L("settings.localAi.gameModel", "Game local model"), "game_ollama_model"); Field(card, SakuraLocalization.L("settings.localAi.folder", "Local model folder"), "ollama_models_folder");
@@ -332,6 +334,23 @@ namespace Sakura.Unity
                 }
                 var voices = new DropdownField(SakuraLocalization.L("settings.voice.voice", "Voice"),new List<string> { (string)Value("selected_voice") ?? SakuraLocalization.L("settings.voice.loadingVoices", "Loading voices…") },0); card.Add(voices);
                 voices.name = "voice-preset";
+                string automaticVoice = SakuraLocalization.L("settings.voice.matchAvatar", "Automatic · match avatar");
+                string selectedVoice = SakuraLocalization.L("settings.voice.useSelectedVoice", "Use selected voice");
+                DropdownField voiceMode = null;
+                if (backend.Mode != "VTuber")
+                {
+                    voiceMode = new DropdownField(SakuraLocalization.L("settings.voice.selection", "Voice selection"),
+                        new List<string> { automaticVoice, selectedVoice }, (string)Value("avatar_voice_mode") == "preset" ? 1 : 0);
+                    voiceMode.name = "avatar-voice-mode";
+                    card.Add(voiceMode);
+                    voiceMode.RegisterValueChangedCallback(evt => changes["avatar_voice_mode"] = evt.newValue == selectedVoice ? "preset" : "automatic");
+                }
+                void UseSelectedVoice()
+                {
+                    changes["avatar_voice_mode"] = "preset";
+                    voiceMode?.SetValueWithoutNotify(selectedVoice);
+                }
+
                 var language = new DropdownField(SakuraLocalization.L("settings.voice.language", "Voice & reply language"), new List<string> { "English", "Hindi", "Hinglish", "Japanese" }, 0); language.name = "voice-language"; language.SetEnabled(false); card.Add(language);
                 Text(SakuraLocalization.L("settings.voice.languageDescription", "Language follows the selected voice. Hindi and Hinglish also use Hindi speech recognition. Save settings to apply your voice and language together."), "description", card);
                 var library = new Foldout { text = SakuraLocalization.L("settings.voice.library", "Voice library"), value = false }; card.Add(library);
@@ -358,10 +377,13 @@ namespace Sakura.Unity
                         return row["backend"] == null ? title : string.Join(" · ",new[] { (string)row["backend"],(string)row["gender"],(string)row["language"],title }.Where(value => !string.IsNullOrEmpty(value)));
                     }).ToList();
                     voices.index = Math.Max(0,ids.IndexOf((string)Value("selected_voice")));
+                    bool changingLanguage = false;
                     voices.RegisterValueChangedCallback(_ =>
                     {
                         if (voices.index < 0 || voices.index >= ids.Count) return;
                         changes["selected_voice"] = ids[voices.index];
+                        if (changingLanguage) changes["avatar_voice_mode"] = (string)Value("avatar_voice_mode") ?? "automatic";
+                        else UseSelectedVoice();
                         var chosen = options[voices.index];
                         string chosenLanguage = (string)chosen["language"] ?? "English";
                         language.SetValueWithoutNotify(chosenLanguage); rememberedVoices[chosenLanguage] = ids[voices.index];
@@ -391,16 +413,23 @@ namespace Sakura.Unity
                             var target = candidates.FirstOrDefault(row => (string)row["gender"] == gender && (string)row["backend"] == "kokoro") ?? candidates.FirstOrDefault();
                             choice = target == null ? -1 : ids.IndexOf((string)target["id"]);
                         }
-                        if (choice >= 0) { voices.index = choice; status.text = evt.newValue + " " + SakuraLocalization.L("settings.voice.voiceSelected", "voice selected. Save settings to apply."); }
+                        if (choice >= 0)
+                        {
+                            changingLanguage = true;
+                            try { voices.index = choice; }
+                            finally { changingLanguage = false; }
+                            status.text = evt.newValue + " " + SakuraLocalization.L("settings.voice.voiceSelected", "voice selected. Save settings to apply.");
+                        }
                         else
                         {
                             language.SetValueWithoutNotify(currentVoice != null && voiceLanguages.TryGetValue(currentVoice, out string previousLanguage) ? previousLanguage : "English");
                             status.text = SakuraLocalization.L("settings.voice.noVoiceFor", "No available voice was found for") + " " + evt.newValue + ".";
                         }
                     });
-                    RenderVoiceLibrary(libraryContents, options, voices, ids);
+                    RenderVoiceLibrary(libraryContents, options, voices, ids, UseSelectedVoice);
                 });
                 AddButton(SakuraLocalization.L("settings.voice.preview", "Preview voice"), PreviewVoice, card);
+                AddButton(SakuraLocalization.L("settings.voice.save", "Save voice settings"), SaveVoice, card);
                 AddButton(SakuraLocalization.L("settings.voice.stop", "Stop speaking"), StopVoicePreview, card);
                 if (backend.Mode == "Companion" && backend.GetComponent<SakuraVoice>() is SakuraVoice interruptVoice)
                 {
@@ -444,6 +473,8 @@ namespace Sakura.Unity
                         {
                             var result = JObject.Parse(json);
                             values["selected_voice"] = "rvc_" + importedName.Trim().ToLowerInvariant().Replace(' ', '_');
+                            values["avatar_voice_mode"] = "preset";
+                            changes.Remove("avatar_voice_mode");
                             values["rvc_model"] = result["pth"]; values["rvc_index"] = result["index"] ?? "";
                             changes.Remove("selected_voice"); changes.Remove("rvc_model"); changes.Remove("rvc_index");
                             status.text = SakuraLocalization.L("settings.voice.imported", "Voice imported and activated.");
@@ -765,7 +796,7 @@ namespace Sakura.Unity
             }, parent);
         }
 
-        private void RenderVoiceLibrary(VisualElement parent, JToken[] options, DropdownField voices, List<string> ids)
+        private void RenderVoiceLibrary(VisualElement parent, JToken[] options, DropdownField voices, List<string> ids, Action useSelectedVoice)
         {
             parent.Clear();
             foreach (var group in options.GroupBy(row => row["backend"] == null ? SakuraLocalization.L("settings.model.customRvc", "Custom RVC") :
@@ -781,7 +812,9 @@ namespace Sakura.Unity
                     if (!string.IsNullOrEmpty(description)) Text(description, "description", entry);
                     AddButton(SakuraLocalization.L("settings.model.useVoice", "Use voice"), () =>
                     {
-                        changes["selected_voice"] = id; voices.index = ids.IndexOf(id);
+                        changes["selected_voice"] = id;
+                        useSelectedVoice();
+                        voices.index = ids.IndexOf(id);
                         if (row["pth"] != null)
                         {
                             changes["rvc_model"] = (string)row["pth"];
@@ -877,16 +910,27 @@ namespace Sakura.Unity
             var field = new DropdownField(label, labels.ToList(), Math.Max(0, index)); field.name = key; card.Add(field);
             field.RegisterValueChangedCallback(evt => changes[key] = ids[Array.IndexOf(labels, evt.newValue)]);
         }
-        private void Save()
+        private void Save() => SaveChanges(changes);
+
+        private void SaveVoice()
         {
-            if (saving || changes.Count == 0) { status.text = saving ? SakuraLocalization.L("settings.savingShort", "Saving…") : SakuraLocalization.L("settings.noChanges", "No changes to save."); return; }
-            if (changes["selected_voice"] != null || changes["rvc_model"] != null || changes["rvc_index"] != null || changes["rvc_pitch"] != null || changes["rvc_index_rate"] != null)
+            var voiceChanges = new JObject();
+            foreach (string key in new[] { "selected_voice", "avatar_voice_mode", "ui_language", "tts_pitch", "tts_rate", "rvc_model", "rvc_index", "rvc_pitch", "rvc_index_rate" })
+                if (changes[key] != null) voiceChanges[key] = changes[key].DeepClone();
+            SaveChanges(voiceChanges);
+        }
+
+        private void SaveChanges(JObject pending)
+        {
+            if (saving || pending.Count == 0) { status.text = saving ? SakuraLocalization.L("settings.savingShort", "Saving…") : SakuraLocalization.L("settings.noChanges", "No changes to save."); return; }
+            if (pending["selected_voice"] != null || pending["rvc_model"] != null || pending["rvc_index"] != null || pending["rvc_pitch"] != null || pending["rvc_index_rate"] != null)
                 backend.GetComponent<SakuraVoiceChanger>()?.StopConversion();
             saving = true; status.text = SakuraLocalization.L("settings.saving", "Saving settings…");
-            var sent = (JObject)changes.DeepClone();
+            var sent = (JObject)pending.DeepClone();
             backend.Api("/api/settings", sent.ToString(Formatting.None), (json, error) =>
             {
-                saving = false; ClearSecrets();
+                saving = false;
+                if (ReferenceEquals(pending, changes)) ClearSecrets();
                 if (error == null && (sent["wake_word"] != null || sent["wake_word_enabled"] != null)) backend.GetComponent<SakuraVoice>()?.RefreshSettings();
                 if (error == null && sent["physics_enabled"] != null) backend.GetComponent<SakuraStudio>()?.RefreshModelPhysics();
                 if (!alive) return;

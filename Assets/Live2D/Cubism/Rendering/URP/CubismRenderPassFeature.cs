@@ -2106,6 +2106,20 @@ namespace Live2D.Cubism.Rendering.URP
             }
 #endif
 
+            // The studio UI and avatar camera share a URP renderer. This custom pass
+            // issues its own draw commands, so Unity's regular layer culling cannot skip it.
+            int cameraMask = renderingData.cameraData.camera.cullingMask;
+            bool visible = false;
+            foreach (var controller in CubismRenderControllerGroup.GetInstance().RenderControllers)
+            {
+                if (controller != null && (cameraMask & (1 << controller.gameObject.layer)) != 0)
+                {
+                    visible = true;
+                    break;
+                }
+            }
+            if (!visible) return;
+
             _mScriptablePass.EnableBatching = EnableBatching;
             _mScriptablePass.EnableDirectRendering = EnableDirectRendering;
             _mScriptablePass.BatchThreshold = BatchThreshold;

@@ -23,6 +23,10 @@ If Sakura cannot reply, open **Settings → AI & LLM**. For local AI, select **F
 
 For gaming, open **Commands → Game companion settings** to choose your regular chat model and an optional game model. Game screen understanding requires a vision-capable model and screen capture you turn on yourself.
 
+### Walk around the desktop
+
+With a rigged PMX or VRM character loaded and camera tracking off, open **Commands → Go outside settings** to set the desktop **Size**, choose whether Sakura roams and uses window edges, and pick a starting activity. Then choose **Go outside**. Tap the character to wake her or get a reaction. Hold **Shift** and drag to move her. Right-click her to return to Companion and adjust the desktop size again.
+
 ## Set up your avatar for streaming
 
 1. Open **Sakura VTuber** and choose a character in **Models**.
@@ -60,6 +64,10 @@ To use your phone as a Companion camera, pair it with Sakura Companion and tap *
 In Companion on Windows or in its paired phone chat, try **Open a game for me**. Sakura lists installed Steam and Epic titles. Reply with a title or say **Play [game]**. For **Shut down my PC**, approve the prompt on Windows. Save your work first. Windows starts a 30-second countdown after approval.
 
 To let a desktop send tracking commands to a phone, pair it first. Open **VTuber** on the phone and turn on **Share tracking with the paired PC**. Keep the app open and allow camera access. On the desktop, choose **Phone** as the source in **Camera & tracking**, then start tracking on either device. Phone tracking sends head pose. Supported iPhones also send blink, mouth, and smile signals.
+
+## Translate comics
+
+In Companion chat, click **Translate → Translate screen to English**. Keep the comic on your primary display and place Sakura beside it so the dialogue stays visible. Sakura sends the visible frame to your selected vision model and shows English in the panel. Scroll normally and pause briefly when you want the next translation. Use **Stop translation** when you finish.
 
 ## Find a control quickly
 

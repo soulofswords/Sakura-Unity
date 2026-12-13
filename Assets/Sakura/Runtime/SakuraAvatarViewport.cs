@@ -41,6 +41,7 @@ namespace Sakura.Unity
         public bool TouchReactionsEnabled { get; set; }
         private Bounds? modelBounds;
         private Bounds? framingBounds;
+        private Light avatarKeyLight;
         private Action<int> pickedPart;
         private bool pickBone;
         private int renderLimit = 1280, renderSamples = 2, viewportWidth = 1024, viewportHeight = 1024;
@@ -55,6 +56,7 @@ namespace Sakura.Unity
 
         internal static Vector3 AvatarViewSide => Vector3.forward;
         internal static Quaternion AvatarKeyRotation => Quaternion.LookRotation(new Vector3(.38f, -.35f, -1f));
+        internal static float AvatarKeyIntensity(string format) => format == "VRM" ? .42f : 1f;
 
         public void Attach(VisualElement stage)
         {
@@ -178,16 +180,25 @@ namespace Sakura.Unity
             var lightObject = new GameObject("Avatar key light");
             lightObject.transform.SetParent(transform);
             lightObject.transform.rotation = AvatarKeyRotation;
-            var light = lightObject.AddComponent<Light>();
-            light.type = LightType.Directional; light.intensity = 1; light.cullingMask = 1 << 30;
+            avatarKeyLight = lightObject.AddComponent<Light>();
+            avatarKeyLight.type = LightType.Directional;
+            avatarKeyLight.intensity = AvatarKeyIntensity(LoadedFormat);
+            avatarKeyLight.cullingMask = 1 << 30;
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
             RenderSettings.ambientLight = new Color(.75f, .75f, .75f);
         }
 
+        private bool fullHdRecording;
+        public void SetFullHdRecording(bool active)
+        {
+            if (fullHdRecording == active) return;
+            fullHdRecording = active;
+            Resize(viewportWidth, viewportHeight);
+        }
         private void Resize(int width, int height)
         {
             viewportWidth = Mathf.Max(128, width); viewportHeight = Mathf.Max(128, height);
-            var dimensions = SakuraOutput.Dimensions(viewportWidth, viewportHeight, renderLimit);
+            var dimensions = fullHdRecording ? new Vector2Int(1920, 1080) : SakuraOutput.Dimensions(viewportWidth, viewportHeight, renderLimit);
             width = dimensions.x; height = dimensions.y;
             if (target != null && target.width == width && target.height == height && target.antiAliasing == renderSamples) return;
             if (target != null) { avatarCamera.targetTexture = null; target.Release(); Destroy(target); }
@@ -228,24 +239,54 @@ namespace Sakura.Unity
             return model;
         }
 
+        internal const string LinkedPmxPrefix = "@linked-pmx/";
+        internal const string LinkedLive2DPrefix = "@linked-live2d/";
+
+        internal static bool IsLinkedCharacter(string relative) =>
+            relative.StartsWith(LinkedPmxPrefix, StringComparison.Ordinal) ||
+            relative.StartsWith(LinkedLive2DPrefix, StringComparison.Ordinal);
+
         public static string ResolveCharacterPath(string source, string relative)
         {
             if (relative == SampleAvatar || relative == AppleSampleAvatar) return ResolveSampleAvatar(relative);
-            const string linkedPrefix = "@linked-pmx/";
-            if (relative.StartsWith(linkedPrefix, StringComparison.Ordinal))
+            if (IsLinkedCharacter(relative))
             {
-                if (!relative.EndsWith(".pmx", StringComparison.OrdinalIgnoreCase))
-                    throw new ArgumentException("Choose a PMX file from the linked library.");
-                string config = Path.Combine(source, "linked-pmx-library.txt");
+                bool live2d = relative.StartsWith(LinkedLive2DPrefix, StringComparison.Ordinal);
+                string extension = live2d ? ".model3.json" : ".pmx";
+                string kind = live2d ? "Live2D" : "PMX";
+                string reference = relative.Substring((live2d ? LinkedLive2DPrefix : LinkedPmxPrefix).Length);
+                var segments = reference.Split('/', '\\');
+                if (!reference.EndsWith(extension, StringComparison.OrdinalIgnoreCase) || Path.IsPathRooted(reference) ||
+                    segments.Contains("..") || (live2d && segments[0].Equals("items", StringComparison.OrdinalIgnoreCase)))
+                    throw new ArgumentException($"Choose a {kind} character from the linked library.");
+                string config = Path.Combine(source, live2d ? "linked-live2d-library.txt" : "linked-pmx-library.txt");
                 string library = File.Exists(config) ? File.ReadAllText(config).Trim() : "";
-                if (library.Length < 3 || library[1] != ':' || (library[2] != '\\' && library[2] != '/') || !Directory.Exists(library))
-                    throw new DirectoryNotFoundException("The linked PMX library is unavailable. Reconnect its drive and refresh the library.");
-                return SakuraModelImport.ResolveFile(library, relative.Substring(linkedPrefix.Length));
+                if (!Path.IsPathFullyQualified(library) || library.StartsWith("\\\\", StringComparison.Ordinal) ||
+                    library.StartsWith("//", StringComparison.Ordinal) || !Directory.Exists(library))
+                    throw new DirectoryNotFoundException($"The linked {kind} library is unavailable. Reconnect its drive and refresh the library.");
+                return SakuraModelImport.ResolveFile(library, reference);
             }
             string path = SakuraModelImport.ResolveFile(Path.Combine(source, "models"), relative);
             if (!path.EndsWith(".vrm", StringComparison.OrdinalIgnoreCase) && !path.EndsWith(".pmx", StringComparison.OrdinalIgnoreCase) && !path.EndsWith(".model3.json", StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("Choose a PMX, VRM or Live2D model from the existing library.");
             return path;
+        }
+
+        public static string RestoreCharacterReference(string source, string relative)
+        {
+            string path = relative.Replace('\\', '/');
+            string linked = path.StartsWith("live2d/", StringComparison.OrdinalIgnoreCase) ? LinkedLive2DPrefix + path.Substring(7)
+                : path.StartsWith("pmx/", StringComparison.OrdinalIgnoreCase) ? LinkedPmxPrefix + path.Substring(4) : null;
+            if (linked == null) return relative;
+            try
+            {
+                if (!File.Exists(ResolveCharacterPath(source, path)) && File.Exists(ResolveCharacterPath(source, linked)))
+                    return linked;
+            }
+            catch (ArgumentException) { }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return relative;
         }
 
         public Task LoadVrm(string source, string relative) => LoadModel(source, relative);
@@ -381,6 +422,9 @@ namespace Sakura.Unity
                 var previous = avatar;
                 avatar = loaded;
                 LoadedFormat = format;
+                // MToon adds the key and the ambient probe before writing to the LDR avatar target.
+                // Leave headroom for white textures without changing the imported materials or PMX fill.
+                if (avatarKeyLight != null) avatarKeyLight.intensity = AvatarKeyIntensity(format);
                 ImportedVoiceGender = voiceGender;
                 LoadedModelPath = relative;
                 // The default URP renderer (PC_Renderer) now carries the Cubism render pass feature,

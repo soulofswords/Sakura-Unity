@@ -20,6 +20,11 @@ namespace Sakura.Unity
             var health = Card("Output health", owner);
             var metrics = new Label(); metrics.style.whiteSpace = WhiteSpace.Normal; health.Add(metrics);
             var test = new Button(output.StartRecordingTest) { text = "Record 5-second local test" }; health.Add(test);
+            var fullHd = new Toggle("Record at 1920 x 1080 (High)") { value = output.FullHd };
+            fullHd.RegisterValueChangedCallback(e => output.FullHd = e.newValue);
+            health.Add(fullHd);
+            var sustained = new Button(() => output.StartRecordingTest(60)) { text = "Record 60-second local test" };
+            health.Add(sustained);
             var testResult = new Label(); testResult.style.whiteSpace = WhiteSpace.Normal; health.Add(testResult);
             var power = Card("Desktop power", owner);
             var lowPower = new Button(() => output.SetLowPower(!output.LowPower)); power.Add(lowPower);
@@ -64,6 +69,9 @@ namespace Sakura.Unity
                 }
                 record.text = output.SavingRecording ? "Finishing…" : output.Recording ? "Stop recording" : "Record WebM"; record.SetEnabled(!output.SavingRecording);
                 test.SetEnabled(!output.Recording && !output.SavingRecording);
+                sustained.SetEnabled(test.enabledSelf);
+                fullHd.SetEnabled(test.enabledSelf && output.Preset == SakuraOutput.Quality.High);
+                if (output.Preset != SakuraOutput.Quality.High) fullHd.value = false;
                 testResult.text = output.RecordingTestResult ?? "";
                 testResult.style.display = string.IsNullOrEmpty(output.RecordingTestResult) ? DisplayStyle.None : DisplayStyle.Flex;
                 status.text = output.Status;

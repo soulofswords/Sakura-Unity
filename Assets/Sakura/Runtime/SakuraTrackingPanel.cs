@@ -21,7 +21,7 @@ namespace Sakura.Unity
                 var card = Card("Tracking", owner);
                 card.name = "tracking-camera-card";
                 var cameras = WebCamTexture.devices.Select(device => device.name).ToList(); cameras.Add("Sakura Mobile");
-                var camera = new DropdownField("Camera", cameras, tracking.Source == SakuraTracking.InputSource.Phone ? cameras.Count - 1 : 0); card.Add(camera);
+                var camera = new DropdownField("Camera", cameras, tracking.Source == SakuraTracking.InputSource.Phone ? cameras.Count - 1 : Math.Max(0, cameras.IndexOf(tracking.SelectedCamera))); card.Add(camera);
                 camera.RegisterValueChangedCallback(_ =>
                 {
                     if (camera.value == "Sakura Mobile") tracking.SetSource(SakuraTracking.InputSource.Phone);

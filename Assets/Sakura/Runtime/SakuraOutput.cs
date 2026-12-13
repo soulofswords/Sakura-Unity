@@ -1,8 +1,11 @@
 using System;
+using System.Buffers;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
+using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Newtonsoft.Json.Linq;
@@ -47,14 +50,23 @@ namespace Sakura.Unity
         public Vector2Int NdiResolution { get; private set; } = new Vector2Int(1920, 1080);
         private RenderTexture capture;
         private Material backgroundComposite;
-        private bool reading, screenshot, dead;
+        public bool FullHd { get; set; }
+        private double testStarted;
+        private long trackingStart, facesStart;
+        private SakuraTracking testTracking;
+        private static readonly ArrayPool<byte> RecordingBuffers = ArrayPool<byte>.Create(8 * 1024 * 1024, 14);
+        private const int MaxRecordingReadbacks = 4;
+        private int readbacks;
+        private bool screenshot, dead;
         private bool compact, focused = true, minimized, externalOutput;
         private Camera suspendedCamera;
         private double nextFrame;
-        private Recorder recorder;
+        private Recorder recorder, draining;
+        private Action finishDrain;
+        private double drainDeadline;
         private SakuraMotionRecorder motionRecorder;
         private double recordingTestEnds;
-        private long recordingTestFrames, recordingTestSkips;
+        private long recordingTestSkips;
         private readonly ConcurrentQueue<Action> actions = new ConcurrentQueue<Action>();
         public void Initialize(SakuraBackend backend, SakuraAvatarViewport viewport)
         {
@@ -136,7 +148,9 @@ namespace Sakura.Unity
             int captureRate = capturing ? FrameRate : screenshot || externalOutput ? normalRate : 0;
             if (motionRecorder != null && motionRecorder.Recording) captureRate = Math.Max(30, captureRate);
             var budget = DesktopBudget(normalRate, CompactFrameRate, LowPower, compact, focused, minimized, captureRate);
-            if (Application.targetFrameRate != budget.frameRate) Application.targetFrameRate = budget.frameRate;
+            // Leave headroom for tracking and GPU callbacks without changing the media clock.
+            int renderRate = Recording && FrameRate == 60 ? 120 : budget.frameRate;
+            if (Application.targetFrameRate != renderRate) Application.targetFrameRate = renderRate;
             if (!budget.suspendAvatar) return RestoreAvatarCamera();
             var camera = Viewport?.RenderCamera;
             if (camera != null && camera.enabled)
@@ -193,6 +207,13 @@ namespace Sakura.Unity
         private void Update()
         {
             while (actions.TryDequeue(out var action)) action();
+            if (draining != null && (draining.Pending == 0 || Time.realtimeSinceStartupAsDouble >= drainDeadline))
+            {
+                draining = null;
+                var finish = finishDrain;
+                finishDrain = null;
+                finish();
+            }
             if (recorder != null && (recorder.Finished || (recordingTestEnds > 0 && Time.realtimeSinceStartupAsDouble >= recordingTestEnds))) StopRecording();
             // A resumed camera needs one render before its texture can be captured.
             if (ApplyDesktopBudget()) return;
@@ -200,11 +221,14 @@ namespace Sakura.Unity
             bool stream = false; foreach (var channel in Channels) if (channel.Enabled && !channel.Busy) stream = true;
             if (!screenshot && !Recording && !stream) { nextFrame = 0; return; }
             double now = Time.unscaledTimeAsDouble;
-            if (now < nextFrame) return;
+            if (Application.targetFrameRate != FrameRate && now < nextFrame) return;
+            if (Application.targetFrameRate == FrameRate) nextFrame = 0;
             double interval = 1.0 / FrameRate;
             // Keep the capture cadence across small render timing variations.
-            nextFrame = nextFrame + interval > now ? nextFrame + interval : now + interval;
-            if (reading) { SkippedFrames++; return; }
+            nextFrame = nextFrame == 0 || now - nextFrame > .1 ? now + interval : nextFrame + interval;
+            var recording = recorder;
+            bool recordingOnly = recording != null && !screenshot && !stream;
+            if (readbacks >= (recordingOnly ? MaxRecordingReadbacks : 1)) { SkippedFrames++; return; }
             var source = Viewport.OutputTexture;
             int side = Preset == Quality.Low ? 640 : Preset == Quality.High ? 1920 : 1280;
             // The source virtual camera accepts dimensions no larger than 1280.
@@ -213,10 +237,15 @@ namespace Sakura.Unity
             if (recorder == null && NdiActive && NdiUseCustomResolution) size = NdiResolution;
             if (capture == null || capture.width != size.x || capture.height != size.y)
             {
+                if (readbacks > 0) { SkippedFrames++; return; }
                 if (capture != null) { capture.Release(); Destroy(capture); }
                 capture = new RenderTexture(size.x, size.y, 0, RenderTextureFormat.ARGB32); capture.Create();
             }
-            bool shot = screenshot; screenshot = false; reading = true;
+            bool shot = screenshot;
+            bool flip = SystemInfo.graphicsUVStartsAtTop;
+            bool srgb = capture.sRGB;
+            screenshot = false;
+            readbacks++;
             var backdrop = GetComponent<SakuraBackdrop>();
             if (backgroundComposite == null) backgroundComposite = new Material(Resources.Load<Shader>("Sakura/BackdropComposite"));
             if (backdrop != null && (backdrop.SolidOutput || backdrop.OutputMedia != null))
@@ -238,28 +267,43 @@ namespace Sakura.Unity
             float targetAspect = size.x / (float)Mathf.Max(1, size.y);
             Vector2 avatarCrop = sourceAspect > targetAspect ? new Vector2(1, targetAspect / sourceAspect) : new Vector2(sourceAspect / targetAspect, 1);
             backgroundComposite.SetVector("_MainTexScale", new Vector4(avatarCrop.x, avatarCrop.y, 0, 0));
+            backgroundComposite.SetFloat("_RecordingFrame", recordingOnly ? 1 : 0);
+            backgroundComposite.SetFloat("_FlipRecordingY", recordingOnly && flip ? 1 : 0);
             Graphics.Blit(source, capture, backgroundComposite);
+            if (recording != null) recording.Pending++;
             AsyncGPUReadback.Request(capture, 0, TextureFormat.RGBA32, request =>
             {
-                reading = false;
-                if (dead) { if (capture != null) { capture.Release(); Destroy(capture); capture = null; } return; }
+                readbacks--;
+                if (recording != null) recording.Pending--;
+                if (dead) { if (readbacks == 0 && capture != null) { capture.Release(); Destroy(capture); capture = null; } return; }
                 if (request.hasError) { if (shot) Report("GPU screenshot readback failed."); else StopFailedOutputs("GPU output readback failed."); return; }
-                var bytes = request.GetData<byte>().ToArray();
+                var data = request.GetData<byte>();
+                if (recordingOnly)
+                {
+                    if (recording != recorder && recording != draining) return;
+                    var frame = RecordingBuffers.Rent(data.Length);
+                    NativeArray<byte>.Copy(data, 0, frame, 0, data.Length);
+                    recording.Submit(frame, pooled: true);
+                    CapturedFrames++;
+                    return;
+                }
+                var bytes = data.ToArray();
                 // GPU readback is bottom-up on OpenGL, top-down on D3D/Metal.
-                if (SystemInfo.graphicsUVStartsAtTop) FlipRows(bytes, size.x, size.y);
+                if (flip) FlipRows(bytes, size.x, size.y);
                 CapturedFrames++;
-                if (recorder != null || shot)
+                bool sameRecording = recording != null && (recording == recorder || recording == draining) && recording.Size == size;
+                if (sameRecording || shot)
                 {
                     // Stream senders need the original frame; the encoder can own it otherwise.
                     var straight = Array.Exists(Channels, channel => channel.Enabled && !channel.Busy && !channel.Uploading)
                         ? (byte[])bytes.Clone() : bytes;
-                    StraightAlpha(straight, capture.sRGB);
-                    if (recorder != null && recorder.Size == size) recorder.Submit(straight);
+                    StraightAlpha(straight, srgb);
+                    if (sameRecording) recording.Submit(straight);
                     if (shot) SavePng(straight, size.x, size.y);
                 }
                 foreach (var channel in Channels)
                 {
-                    if (!channel.Enabled || channel.Busy || channel.Uploading) continue;
+                    if (!stream || !channel.Enabled || channel.Busy || channel.Uploading) continue;
                     channel.Uploading = true; int generation = channel.Generation;
                     Backend.UploadOutput("/api/" + channel.Id + "/frame?width=" + size.x + "&height=" + size.y, bytes, "application/octet-stream", channel.Header, channel.Token, (json, error) =>
                     {
@@ -319,45 +363,64 @@ namespace Sakura.Unity
             if (Application.isMobilePlatform) { Report("Native video recording requires a desktop FFmpeg encoder. PNG capture is available on mobile."); return; }
             try
             {
-                if (string.IsNullOrWhiteSpace(EncoderPath) || !File.Exists(EncoderPath)) throw new FileNotFoundException("Choose an installed FFmpeg executable to record WebM.");
-                Directory.CreateDirectory(MediaFolder); var source = Viewport.OutputTexture;
+                if (string.IsNullOrWhiteSpace(EncoderPath) || !Path.IsPathFullyQualified(EncoderPath) || !File.Exists(EncoderPath)) throw new FileNotFoundException("Choose an installed FFmpeg executable to record WebM.");
+                if (FullHd && (Preset != Quality.High || Array.Exists(Channels, c => c.Enabled && c.Id == "virtual-camera")))
+                    throw new InvalidOperationException("Choose High quality and disable the virtual camera for 1080p.");
+                Directory.CreateDirectory(MediaFolder);
+                Viewport.SetFullHdRecording(FullHd);
+                var source = Viewport.OutputTexture;
                 int side = Preset == Quality.Low ? 640 : Preset == Quality.High ? 1920 : 1280;
                 foreach (var channel in Channels) if (channel.Id == "virtual-camera" && channel.Enabled) side = Mathf.Min(side, 1280);
                 recorder = new Recorder(EncoderPath, UniqueMediaPath(MediaFolder, ".webm"), Dimensions(source.width, source.height, side), FrameRate);
                 Report("Recording transparent WebM. Video only; frames are repeated if capture falls behind.");
             }
-            catch (Exception error) { Report("Recording could not start: " + error.Message); }
+            catch (Exception error) { Viewport.SetFullHdRecording(false); Report("Recording could not start: " + error.Message); }
         }
-        public void StartRecordingTest()
+        public void StartRecordingTest() => StartRecordingTest(5);
+        public void StartRecordingTest(int seconds)
         {
             if (Recording || SavingRecording) return;
             RecordingTestResult = null;
             StartRecording();
             if (!Recording) { RecordingTestResult = Status; Changed?.Invoke(); return; }
-            recordingTestEnds = Time.realtimeSinceStartupAsDouble + 5;
-            recordingTestFrames = CapturedFrames;
+            testStarted = Time.realtimeSinceStartupAsDouble;
+            recordingTestEnds = testStarted + Mathf.Clamp(seconds, 1, 600);
+            testTracking = GetComponent<SakuraTracking>();
+            trackingStart = testTracking?.ReceivedFrames ?? 0;
+            facesStart = testTracking?.DetectedFaces ?? 0;
             recordingTestSkips = SkippedFrames;
             RecordingTestResult = "Recording the local test…";
-            Report("Recording a five-second local WebM test…");
+            Report($"Recording a {seconds}-second local WebM test…");
         }
         public void StopRecording()
         {
             var active = recorder; if (active == null) return;
             bool test = recordingTestEnds > 0;
-            double seconds = Math.Max(.001, Time.realtimeSinceStartupAsDouble - (recordingTestEnds - 5));
-            long frames = CapturedFrames - recordingTestFrames;
+            double seconds = Math.Max(.001, Time.realtimeSinceStartupAsDouble - testStarted);
+            long faces = (testTracking?.DetectedFaces ?? 0) - facesStart;
+            long trackingCount = (testTracking?.ReceivedFrames ?? 0) - trackingStart;
+            active.EndTimeline();
+            if (Viewport != null) Viewport.SetFullHdRecording(false);
             long skips = SkippedFrames - recordingTestSkips;
             if (test) RecordingTestResult = "Finishing the local test…";
             recorder = null; SavingRecording = true; Report("Finishing WebM…");
             recordingTestEnds = 0;
-            active.Stop((path, error) => actions.Enqueue(() =>
+            // Allow the final queued GPU transfers to arrive without blocking the render thread.
+            draining = active;
+            drainDeadline = Time.realtimeSinceStartupAsDouble + 1;
+            finishDrain = () =>
             {
-                SavingRecording = false;
-                if (test)
-                    RecordingTestResult = error != null ? "Test failed. " + error : frames == 0 ? "No rendered frames captured."
-                        : $"Test saved in Captures · {frames / seconds:0.0} FPS captured · {skips} GPU skips";
-                Report(error == null ? "Recording saved: " + path : "Recording failed: " + error);
-            }));
+                long frames = active.SubmittedFrames;
+                active.Stop((path, error) => actions.Enqueue(() =>
+                {
+                    SavingRecording = false;
+                    if (test)
+                        RecordingTestResult = error != null ? "Test failed. " + error : frames == 0 ? "No rendered frames captured."
+                            : $"Test saved in Captures · {frames / seconds:0.0} FPS captured · {active.UniqueFrames / seconds:0.0} FPS encoded fresh · {skips} GPU skips";
+                    if (test) UnityEngine.Debug.Log($"[Sakura] {RecordingTestResult} | {active.Size} | {seconds:F3}s | {frames} captured | {active.UniqueFrames} fresh | {faces} faces | {trackingCount} tracking updates | {path}");
+                    Report(error == null ? "Recording saved: " + path : "Recording failed: " + error);
+                }));
+            };
         }
         private void StopFailedOutputs(string error)
         {
@@ -367,19 +430,31 @@ namespace Sakura.Unity
         private void OnDestroy()
         {
             if (backgroundComposite != null) Destroy(backgroundComposite);
-            dead = true; var active = recorder; recorder = null; active?.Stop((_, __) => { });
+            dead = true; draining?.Stop((_, __) => { }); draining = null; finishDrain = null; var active = recorder; recorder = null; active?.Stop((_, __) => { });
             foreach (var channel in Channels) if (channel.Enabled && Backend != null && Backend.Connected) Backend.Api("/api/" + channel.Id + "/configure", "{\"enabled\":false}", (_, __) => { });
             // A readback still owns its render texture until its callback finishes.
-            if (!reading && capture != null) { capture.Release(); Destroy(capture); capture = null; }
+            if (readbacks == 0 && capture != null) { capture.Release(); Destroy(capture); capture = null; }
         }
-        public static string FindEncoder()
+        public static string FindEncoder() => FindEncoder(Environment.GetEnvironmentVariable("PATH"),
+            Application.platform == RuntimePlatform.WindowsEditor || Application.platform == RuntimePlatform.WindowsPlayer);
+
+        public static string FindEncoder(string searchPath, bool windows)
         {
-            foreach (string folder in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
+            foreach (string entry in (searchPath ?? "").Split(Path.PathSeparator))
             {
-                try { string path = Path.Combine(folder.Trim('"'), Application.platform == RuntimePlatform.WindowsEditor || Application.platform == RuntimePlatform.WindowsPlayer ? "ffmpeg.exe" : "ffmpeg"); if (File.Exists(path)) return path; } catch (ArgumentException) { }
+                string folder = entry.Trim().Trim('"');
+                // Never implicitly run a working-directory executable for an empty or relative PATH entry.
+                if (!Path.IsPathFullyQualified(folder)) continue;
+                try
+                {
+                    string path = Path.Combine(folder, windows ? "ffmpeg.exe" : "ffmpeg");
+                    if (File.Exists(path)) return path;
+                }
+                catch (ArgumentException) { }
             }
             return "";
         }
+
         private sealed class Recorder
         {
             public readonly Vector2Int Size;
@@ -388,26 +463,62 @@ namespace Sakura.Unity
             private readonly object gate = new object();
             private readonly string path;
             private readonly int fps;
-            private byte[] latest;
+            private readonly int frameBytes;
+            private const int MaxQueuedFrames = 8;
+            private readonly Queue<(byte[] Bytes, bool Pooled)> frames = new Queue<(byte[], bool)>();
             private volatile bool stopping;
-            public bool Finished { get; private set; }
+            private volatile bool finished;
+            public bool Finished => finished;
+            public int Pending; // Main thread only
+            private readonly Stopwatch timeline = new Stopwatch();
+            private long finalFrames = -1;
+            public long SubmittedFrames { get; private set; }
+            public long UniqueFrames { get; private set; }
             private string failure;
             private Action<string, string> completed;
             public Recorder(string encoder, string output, Vector2Int size, int rate)
             {
                 Size = size; path = output; fps = rate;
+                frameBytes = checked(size.x * size.y * 4);
                 if (path.Contains("\"")) throw new ArgumentException("The capture folder cannot contain quotes.");
                 var info = new ProcessStartInfo(encoder) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardError = true };
                 // No shell is involved. Dimensions/rate are integers and the generated output path contains no quotes.
-                info.Arguments = "-hide_banner -loglevel error -n -f rawvideo -pixel_format rgba -video_size " + size.x + "x" + size.y + " -framerate " + fps + " -i pipe:0 -vf vflip -an -c:v libvpx-vp9 -pix_fmt yuva420p -auto-alt-ref 0 -deadline realtime -cpu-used 8 -b:v 0 -crf 30 \"" + path + "\"";
+                info.Arguments = "-hide_banner -loglevel error -n -f rawvideo -pixel_format rgba -video_size " + size.x + "x" + size.y + " -framerate " + fps + " -i pipe:0 " + (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Direct3D11 || SystemInfo.graphicsDeviceType == GraphicsDeviceType.Direct3D12 ? "" : "-vf vflip ") + "-an -c:v libvpx-vp9 -pix_fmt yuva420p -auto-alt-ref 0 -deadline realtime -cpu-used 8 -row-mt 1 -tile-columns 2 -b:v 0 -crf 30 \"" + path + "\"";
                 process = new Process { StartInfo = info };
                 process.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) failure = e.Data.Length > 500 ? e.Data.Substring(0, 500) : e.Data; };
                 process.Start(); process.BeginErrorReadLine();
+                timeline.Start();
                 worker = new Thread(Write) { IsBackground = true, Name = "Sakura WebM encoder" }; worker.Start();
             }
-            public void Submit(byte[] bytes) { lock (gate) { latest = bytes; Monitor.PulseAll(gate); } }
+            private static void Release((byte[] Bytes, bool Pooled) frame)
+            {
+                if (frame.Pooled) RecordingBuffers.Return(frame.Bytes);
+            }
+            public void Submit(byte[] bytes, bool pooled = false)
+            {
+                lock (gate)
+                {
+                    if (stopping || Finished) { Release((bytes, pooled)); return; }
+                    SubmittedFrames++;
+                    if (frames.Count == MaxQueuedFrames) Release(frames.Dequeue());
+                    frames.Enqueue((bytes, pooled));
+                    Monitor.PulseAll(gate);
+                }
+            }
+            // Freeze duration at the user's Stop, before waiting for pending GPU callbacks.
+            public void EndTimeline()
+            {
+                lock (gate)
+                {
+                    if (finalFrames >= 0) return;
+                    timeline.Stop();
+                    finalFrames = Math.Max(1L, (long)Math.Round(timeline.Elapsed.TotalSeconds * fps));
+                    Monitor.PulseAll(gate);
+                }
+            }
             public void Stop(Action<string, string> callback)
             {
+                EndTimeline();
                 bool done; lock (gate) { completed = callback; stopping = true; done = Finished; Monitor.PulseAll(gate); }
                 if (done) { callback(path, failure); return; }
                 ThreadPool.QueueUserWorkItem(_ =>
@@ -419,19 +530,39 @@ namespace Sakura.Unity
             }
             private void Write()
             {
+                (byte[] Bytes, bool Pooled) last = default;
                 try
                 {
-                    lock (gate) while (latest == null && !stopping) Monitor.Wait(gate, 100);
-                    var clock = Stopwatch.StartNew(); long frame = 0;
-                    while (!stopping)
+                    lock (gate) while (frames.Count == 0 && !stopping) Monitor.Wait(gate);
+                    long written = 0;
+                    while (true)
                     {
-                        byte[] bytes; lock (gate) bytes = latest;
-                        if (bytes != null) process.StandardInput.BaseStream.Write(bytes, 0, bytes.Length);
-                        frame++;
-                        int wait = (int)(frame * 1000L / fps - clock.ElapsedMilliseconds);
-                        if (wait > 0) Thread.Sleep(wait);
-                        // Discard scheduling debt if the encoder cannot sustain the target rate.
-                        if (wait < -1000) frame = clock.ElapsedMilliseconds * fps / 1000;
+                        bool fresh;
+                        lock (gate)
+                        {
+                            // Rawvideo has no timestamps. Advance only after an actual write.
+                            // Allow one interval of jitter for an outstanding readback.
+                            while (!stopping)
+                            {
+                                if (finalFrames >= 0)
+                                {
+                                    if (written < finalFrames && frames.Count > 0) break;
+                                    Monitor.Wait(gate);
+                                    continue;
+                                }
+                                double due = (written + (frames.Count == 0 ? 2 : 1)) / (double)fps;
+                                double remaining = due - timeline.Elapsed.TotalSeconds;
+                                if (remaining <= 0) break;
+                                Monitor.Wait(gate, Math.Max(1, (int)Math.Ceiling(remaining * 1000)));
+                            }
+                            if (finalFrames >= 0 && written >= finalFrames) break;
+                            fresh = frames.Count > 0;
+                            if (fresh) { Release(last); last = frames.Dequeue(); }
+                            else if (last.Bytes == null) { failure = "No video frames were recorded."; break; }
+                        }
+                        process.StandardInput.BaseStream.Write(last.Bytes, 0, frameBytes);
+                        if (fresh) UniqueFrames++;
+                        written++;
                     }
                     process.StandardInput.Close();
                     if (!process.WaitForExit(15000)) { process.Kill(); failure = "Encoder did not finish in time; the WebM may be incomplete."; }
@@ -439,7 +570,19 @@ namespace Sakura.Unity
                     if (!File.Exists(path) || new FileInfo(path).Length == 0) failure = failure ?? "No video frames were recorded.";
                 }
                 catch (Exception error) { failure = error.Message; try { if (!process.HasExited) process.Kill(); } catch (Exception) { } }
-                finally { process.Dispose(); Action<string, string> callback; lock (gate) { Finished = true; callback = completed; } callback?.Invoke(path, failure); }
+                finally
+                {
+                    Release(last);
+                    process.Dispose();
+                    Action<string, string> callback;
+                    lock (gate)
+                    {
+                        while (frames.Count > 0) Release(frames.Dequeue());
+                        finished = true;
+                        callback = completed;
+                    }
+                    callback?.Invoke(path, failure);
+                }
             }
         }
     }

@@ -164,6 +164,16 @@ namespace Sakura.Unity
             }
             if (Blinking) foreach (var parameter in blinkParameters) parameter.Value = Mathf.Lerp(parameter.DefaultValue, parameter.MinimumValue, BlinkValue);
         }
+        private float desktopEyeClosure;
+
+        internal void SetDesktopEyeClosure(float value, bool force = false)
+        {
+            if (!force && Mathf.Approximately(desktopEyeClosure, value)) return;
+            desktopEyeClosure = value;
+            if (face != null && blinkIndex >= 0) face.SetBlendShapeWeight(blinkIndex, value * 100);
+            vrm?.Runtime?.Expression?.SetWeight(ExpressionKey.Blink, value);
+        }
+
         void LateUpdate()
         {
             if (cubism != null) { if (!HasUpdateController) OnLateUpdate(); return; }

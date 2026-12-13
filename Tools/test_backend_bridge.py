@@ -15,8 +15,7 @@ class BridgeTests(unittest.TestCase):
         spec.loader.exec_module(cls.bridge)
 
     def test_comic_translation_waits_for_scroll_and_skips_unchanged_views(self):
-        from backend_bridge import TranslationFrames
-        gate = TranslationFrames()
+        gate = self.bridge.TranslationFrames()
         first, scrolled = bytes(4096), bytes([180]) * 4096
         self.assertEqual(gate.observe(first, 1.0), "settling")
         self.assertEqual(gate.observe(first, 1.7), "translate")
@@ -26,6 +25,25 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(gate.observe(scrolled, 3.7), "translate")
         gate.reset()
         self.assertEqual(gate.observe(scrolled, 4.4), "settling")
+
+    def test_comic_transcript_only_response_gets_english_text_pass(self):
+        import sys
+        from unittest.mock import Mock
+
+        backend = Path(__file__).resolve().parents[2] / "Sakura"
+        if not (backend / "llm.py").is_file():
+            self.skipTest("Sakura backend unavailable")
+        with patch.object(sys, "path", [str(backend), *sys.path]):
+            from llm import LLM
+            native = Mock()
+            native._request_raw.side_effect = ['{"lines":["\ube68\uac04 \uc6b0\uc0b0"]}', "Red umbrella."]
+            model = types.SimpleNamespace(native_camera_model=lambda: native)
+            self.assertEqual(LLM.translate_screen(model, "fixture"), "Red umbrella.")
+            first, second = native._request_raw.call_args_list
+            self.assertTrue(first.kwargs["structured"])
+            self.assertEqual(first.args[0][-1]["content"][0]["type"], "image_url")
+            self.assertFalse(second.kwargs["structured"])
+            self.assertIn("Translate every line above into English", second.args[0][-1]["content"])
 
     def test_missing_source_is_rejected(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -181,7 +199,7 @@ class BridgeTests(unittest.TestCase):
                 target.write_bytes(b'fixture')
                 self.assertEqual(self.bridge.texture_model(root, name), target.resolve())
             (root / 'external.pmx').write_bytes(b'fixture')
-            for value in ('../external.pmx', 'missing.vrm', 'settings.json', None, ''):
+            for value in ('../external.pmx', str(models / 'avatar.pmx'), 'missing.vrm', 'settings.json', None, ''):
                 with self.assertRaises(ValueError):
                     self.bridge.texture_model(root, value)
 
@@ -191,6 +209,30 @@ class BridgeTests(unittest.TestCase):
         tk = types.SimpleNamespace(Tk=lambda: window, filedialog=dialog)
         with patch.dict('sys.modules', {'tkinter': tk, 'tkinter.filedialog': dialog}):
             self.assertEqual(self.bridge.pick_visual_asset(), {'cancelled': True})
+
+    def test_visual_picker_rejects_network_path_before_resolving_it(self):
+        window = types.SimpleNamespace(withdraw=lambda: None, attributes=lambda *args: None, destroy=lambda: None)
+        dialog = types.SimpleNamespace(askopenfilename=lambda **kwargs: '//server/share/texture.png')
+        tk = types.SimpleNamespace(Tk=lambda: window, filedialog=dialog)
+        with patch.dict('sys.modules', {'tkinter': tk, 'tkinter.filedialog': dialog}), patch.object(self.bridge, 'Path') as path:
+            with self.assertRaisesRegex(ValueError, 'stored on this PC'):
+                self.bridge.pick_visual_asset()
+            path.assert_not_called()
+
+    def test_texture_picker_accepts_linked_live2d_within_its_library(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            library = root / 'Live2D'
+            library.mkdir()
+            model = library / 'avatar.model3.json'
+            model.touch()
+            (root / 'outside.model3.json').touch()
+            (library / 'prop.pmx').touch()
+            (root / 'linked-live2d-library.txt').write_text(str(library), encoding='utf-8')
+            self.assertEqual(self.bridge.texture_model(root, '@linked-live2d/avatar.model3.json'), model)
+            for path in ('../outside.model3.json', 'prop.pmx', 'items/prop.model3.json'):
+                with self.assertRaises(ValueError):
+                    self.bridge.texture_model(root, '@linked-live2d/' + path)
 
     def test_chat_attachment_picker_cancellation_and_size_bounds(self):
         window = types.SimpleNamespace(withdraw=lambda: None, attributes=lambda *args: None, destroy=lambda: None)
@@ -350,6 +392,25 @@ class BridgeTests(unittest.TestCase):
                     self.bridge.texture_model(source, value)
             config.write_text(str(parent / 'disconnected'), encoding='utf-8')
             self.assertEqual([item['path'] for item in self.bridge.read_catalog(source)], ['pmx/Local/local.pmx'])
+
+    def test_linked_live2d_character_discovery_retains_unicode_package_paths(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / 'Sakura'
+            local = source / 'models/live2d/Local/local.model3.json'
+            linked = root / 'Live2D library'
+            for path in (local, linked / '魔女' / '魔女.MODEL3.JSON', linked / 'items/eye/eye.model3.json',
+                         linked / 'bear/polar/Avatar.model3.json', linked / 'ignore.vrm'):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            config = source / 'linked-live2d-library.txt'
+            config.write_text(str(linked), encoding='utf-8')
+            items = self.bridge.read_catalog(source)
+            self.assertEqual({item['path'] for item in items}, {'live2d/Local/local.model3.json',
+                             '@linked-live2d/魔女/魔女.MODEL3.JSON', '@linked-live2d/bear/polar/Avatar.model3.json'})
+            self.assertTrue(all(item['format'] == 'Live2D' for item in items))
+            config.write_text(str(root / 'disconnected'), encoding='utf-8')
+            self.assertEqual([item['path'] for item in self.bridge.read_catalog(source)], ['live2d/Local/local.model3.json'])
 
     def test_catalog_progress_keeps_stdout_as_one_json_result(self):
         import json

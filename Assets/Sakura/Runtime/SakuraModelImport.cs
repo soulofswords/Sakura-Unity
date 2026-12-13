@@ -23,7 +23,7 @@ namespace Sakura.Unity
         {
             root = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             string path = Path.GetFullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
-            if (!path.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            if (!path.StartsWith(root, StringComparison.Ordinal))
                 throw new ArgumentException("The model reference leaves its allowed folder.");
             for (string current = path; current != null && current.Length >= root.Length - 1; current = Path.GetDirectoryName(current))
                 if ((File.Exists(current) || Directory.Exists(current)) && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)

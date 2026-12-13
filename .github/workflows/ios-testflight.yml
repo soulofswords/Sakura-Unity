@@ -3,6 +3,10 @@ name: Sakura iOS build
 on:
   workflow_dispatch:
     inputs:
+      release_asset:
+        description: Optional ZIP filename on Sakura-Downloads v3.0, otherwise use the configured URL
+        required: false
+        type: string
       export_sha256:
         description: SHA-256 of the trusted Unity Xcode export ZIP
         required: true
@@ -25,10 +29,15 @@ jobs:
         env:
           IOS_PROJECT: ${{ runner.temp }}/sakura-ios
           IOS_OUTPUT: ${{ runner.temp }}/sakura-ios-build
+          RELEASE_ASSET: ${{ inputs.release_asset }}
           IOS_EXPORT_URL: ${{ secrets.IOS_EXPORT_URL }}
           IOS_EXPORT_SHA256: ${{ inputs.export_sha256 }}
         run: |
           set -euo pipefail
+          if [[ -n "$RELEASE_ASSET" ]]; then
+            [[ "$RELEASE_ASSET" =~ ^[a-zA-Z0-9_-][a-zA-Z0-9._-]*\.zip$ ]] || exit 1
+            IOS_EXPORT_URL="https://github.com/soulofswords/Sakura-Downloads/releases/download/v3.0/$RELEASE_ASSET"
+          fi
           [[ "${IOS_EXPORT_URL:-}" == https://* ]] || { echo "Set the IOS_EXPORT_URL secret to a private HTTPS download URL."; exit 1; }
           [[ "$IOS_EXPORT_SHA256" =~ ^[[:xdigit:]]{64}$ ]] || { echo "Provide the export ZIP SHA-256."; exit 1; }
           zip="$RUNNER_TEMP/sakura-ios.zip"

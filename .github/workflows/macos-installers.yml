@@ -3,6 +3,10 @@ name: Package Sakura macOS test installers
 on:
   workflow_dispatch:
     inputs:
+      release_asset:
+        description: Optional ZIP filename on Sakura-Downloads v3.0, otherwise use the configured URL
+        required: false
+        type: string
       players_sha256:
         description: SHA-256 of the trusted ZIP containing both macOS .app bundles
         required: true
@@ -19,10 +23,15 @@ jobs:
       - uses: actions/checkout@v6
       - name: Package Companion and VTuber
         env:
+          RELEASE_ASSET: ${{ inputs.release_asset }}
           PLAYERS_URL: ${{ secrets.MACOS_PLAYERS_URL }}
           PLAYERS_SHA256: ${{ inputs.players_sha256 }}
         run: |
           set -euo pipefail
+          if [[ -n "$RELEASE_ASSET" ]]; then
+            [[ "$RELEASE_ASSET" =~ ^[a-zA-Z0-9_-][a-zA-Z0-9._-]*\.zip$ ]] || exit 1
+            PLAYERS_URL="https://github.com/soulofswords/Sakura-Downloads/releases/download/v3.0/$RELEASE_ASSET"
+          fi
           [[ "${PLAYERS_URL:-}" == https://* && "$PLAYERS_SHA256" =~ ^[[:xdigit:]]{64}$ ]]
           zip="$RUNNER_TEMP/sakura-macos.zip"
           curl --silent --fail --location --proto '=https' --proto-redir '=https' --retry 2 --output "$zip" "$PLAYERS_URL"

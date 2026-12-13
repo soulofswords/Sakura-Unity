@@ -61,6 +61,7 @@ namespace Sakura.Unity
         }
 #endif
         public event Action<bool> VisibilityShortcut;
+        public event Action CommandShortcut;
         public Vector2Int DisplayWorkArea
         {
             get
@@ -179,6 +180,7 @@ namespace Sakura.Unity
             {
                 ApplyBorderless();
                 RestoreWorkspacePlacement();
+                if (WorkspacePinned) SetTopmost(true);
                 RefreshTransparency();
                 if (startupChooser) SetStartupChooser(true);
             }
@@ -228,10 +230,12 @@ namespace Sakura.Unity
         void ApplyBorderless()
         {
             if (handle == IntPtr.Zero) return;
+            AttachVisibilityShortcuts();
             SetStyle(handle, -16, new IntPtr(GetStyle(handle, -16).ToInt64() & ~0x00C00000L));
+            int noBorder = -2; // DWMWA_COLOR_NONE on Windows 11. Older Windows ignores attribute 34.
+            DwmSetWindowAttribute(handle, 34, ref noBorder, sizeof(int));
             SetWindowPos(handle, IntPtr.Zero, 0, 0, 0, 0, 0x0020 | 0x0001 | 0x0002 | 0x0004 | 0x0010);
             styledHandle = handle;
-            AttachVisibilityShortcuts();
         }
 
         void AttachVisibilityShortcuts()
@@ -253,16 +257,39 @@ namespace Sakura.Unity
                 if (shortcutWindow == window && (removed || message == WindowDestroyed)) shortcutWindow = IntPtr.Zero;
                 return DefSubclassProc(window, message, wParam, lParam);
             }
+            // WS_THICKFRAME reserves an accent-coloured top strip even without a caption.
+            // Keep native side/bottom hit testing and the maximized work-area insets.
+            if (message == 0x0083 && lParam != IntPtr.Zero && !IsZoomed(window)) // WM_NCCALCSIZE
+            {
+                int top = Marshal.ReadInt32(lParam, sizeof(int));
+                DefSubclassProc(window, message, wParam, lParam);
+                Marshal.WriteInt32(lParam, sizeof(int), top);
+                return IntPtr.Zero;
+            }
+            if (message == 0x0084 && !IsZoomed(window) && (GetStyle(window, -16).ToInt64() & ResizeFrame) != 0)
+            {
+                var hit = DefSubclassProc(window, message, wParam, lParam);
+                if (hit == new IntPtr(1) && GetWindowRect(window, out var rect))
+                {
+                    int y = unchecked((short)(lParam.ToInt64() >> 16));
+                    if (y >= rect.top && y - rect.top < Math.Max(3, (int)GetDpiForWindow(window) / 24))
+                        return new IntPtr(12); // HTTOP
+                }
+                return hit;
+            }
             long key = wParam.ToInt64();
             if (!startupChooser && ForwardedTransparencyMessage != 0 && message == ForwardedTransparencyMessage)
                 visibilityRequest = 2;
             else if (message == 0x0100 && !startupChooser && (key == 'H' || key == 'T') &&
                 (lParam.ToInt64() & (1L << 30)) == 0 && GetKeyState(0x11) < 0 && GetKeyState(0x10) < 0 && GetKeyState(0x12) >= 0)
                 visibilityRequest = key == 'T' ? 2 : 1;
+            else if (message == 0x0100 && !startupChooser && key == 'K' &&
+                (lParam.ToInt64() & (1L << 30)) == 0 && GetKeyState(0x11) < 0 && GetKeyState(0x10) >= 0 && GetKeyState(0x12) >= 0)
+                commandRequest = 1;
             return DefSubclassProc(window, message, wParam, lParam);
         }
 
-        int visibilityRequest;
+        int visibilityRequest, commandRequest;
         void RemoveVisibilityShortcuts()
         {
             if (shortcutWindow != IntPtr.Zero &&
@@ -315,6 +342,7 @@ namespace Sakura.Unity
             saveClosingPlacement = !SakuraInstances.IsSecondary &&
                 (restoreStartup || GetWindowPlacement(window, ref closingPlacement));
             if (restoreStartup) closingPlacement = startupPlacement;
+            if (Outside) closingPlacement = outsidePlacement;
             ShowWindow(window, 0);
         }
 
@@ -407,7 +435,7 @@ namespace Sakura.Unity
         public void Maximize()
         {
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
-            if(handle != IntPtr.Zero) { ShowWindow(handle,IsZoomed(handle) ? 9 : 3); ApplyBorderless(); SetTopmost(false); }
+            if(handle != IntPtr.Zero) { ShowWindow(handle,IsZoomed(handle) ? 9 : 3); ApplyBorderless(); SetTopmost(WorkspacePinned); }
 #else
             if(!Application.isEditor) Screen.fullScreen = !Screen.fullScreen;
 #endif

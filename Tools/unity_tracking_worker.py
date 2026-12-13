@@ -41,7 +41,8 @@ class Inference:
         result = self.face.detect_for_video(image, self.stamp)
         face = {'landmarks': [], 'blendshapes': [], 'matrix': None}
         if result.face_landmarks:
-            face = {'landmarks': points(result.face_landmarks[0]),
+            # Unity drives facial motion from the matrix and blendshapes only.
+            face = {'landmarks': [],
                     'blendshapes': [{'categoryName': category.category_name, 'score': float(category.score)} for category in (result.face_blendshapes[0] if result.face_blendshapes else [])],
                     'matrix': result.facial_transformation_matrixes[0].flatten(order='F').tolist() if result.facial_transformation_matrixes else None}
         if request.get('hands') and self.hand is None:

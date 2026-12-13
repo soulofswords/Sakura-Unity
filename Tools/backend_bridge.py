@@ -24,11 +24,12 @@ def validate_source(value):
 
 
 LINKED_PMX_PREFIX = '@linked-pmx/'
+LINKED_LIVE2D_PREFIX = '@linked-live2d/'
 
 
-def linked_pmx_library(source):
+def linked_library(source, format_name):
     try:
-        linked = Path((source / 'linked-pmx-library.txt').read_text(encoding='utf-8-sig').strip())
+        linked = Path((source / f'linked-{format_name}-library.txt').read_text(encoding='utf-8-sig').strip())
         if linked.is_absolute() and not str(linked).startswith(('\\\\', '//')) and linked.is_dir():
             if linked == linked.resolve():
                 return linked
@@ -37,7 +38,11 @@ def linked_pmx_library(source):
     return None
 
 
-def walk_linked_windows_library(root):
+def linked_pmx_library(source):
+    return linked_library(source, 'pmx')
+
+
+def walk_linked_windows_library(root, extension, exclude_items=False):
     pending = [root]
     while pending:
         directory = pending.pop()
@@ -46,7 +51,8 @@ def walk_linked_windows_library(root):
         try:
             with os.scandir(directory) as items:
                 for entry in items:
-                    if entry.name.startswith(('.', '._')) or entry.name == '__MACOSX':
+                    if (entry.name.startswith('.') or entry.name == '__MACOSX'
+                        or (exclude_items and directory == root and entry.name.casefold() == 'items')):
                         continue
                     try:
                         metadata = entry.stat(follow_symlinks=False)
@@ -56,7 +62,7 @@ def walk_linked_windows_library(root):
                         continue
                     if stat.S_ISDIR(metadata.st_mode):
                         folders.append(Path(entry.path))
-                    elif stat.S_ISREG(metadata.st_mode) and entry.name.lower().endswith('.pmx'):
+                    elif stat.S_ISREG(metadata.st_mode) and entry.name.lower().endswith(extension):
                         files.append(entry.name)
         except OSError:
             continue
@@ -67,24 +73,30 @@ def walk_linked_windows_library(root):
 
 def read_catalog(source, on_progress=None):
     entries = []
-    locations = [(source / 'models', '')]
-    linked = linked_pmx_library(source)
-    if linked is not None:
-        locations.append((linked, LINKED_PMX_PREFIX))
-    for models, prefix in locations:
+    locations = [(source / 'models', '', None, None)]
+    for format_name, prefix, kind, extension in (
+        ('pmx', LINKED_PMX_PREFIX, 'PMX', '.pmx'),
+        ('live2d', LINKED_LIVE2D_PREFIX, 'Live2D', '.model3.json'),
+    ):
+        linked = linked_library(source, format_name)
+        if linked is not None:
+            locations.append((linked, prefix, kind, extension))
+    for models, prefix, linked_kind, extension in locations:
         base = models.resolve()
         checked_walk = bool(prefix) and os.name == 'nt'
-        walk = walk_linked_windows_library(base) if checked_walk else os.walk(models, followlinks=False)
+        walk = (walk_linked_windows_library(base, extension, exclude_items=linked_kind == 'Live2D')
+                if checked_walk else os.walk(models, followlinks=False))
         for root, folders, files in walk:
             if on_progress is not None:
                 on_progress()
             folders[:] = sorted(name for name in folders if not name.startswith('.') and name != '__MACOSX'
-                                and (prefix or name != '@linked-pmx'))
+                                and (prefix or name not in {'@linked-pmx', '@linked-live2d'})
+                                and not (linked_kind == 'Live2D' and Path(root) == models and name.casefold() == 'items'))
             for name in sorted(files):
                 kind = ('Live2D' if name.lower().endswith('.model3.json') else
                         'PMX' if name.lower().endswith('.pmx') else
                         'VRM' if name.lower().endswith('.vrm') else None)
-                if not kind or (prefix and kind != 'PMX') or name.startswith('._'):
+                if not kind or (linked_kind and kind != linked_kind) or name.startswith('._'):
                     continue
                 path = Path(root) / name
                 if not checked_walk:
@@ -97,6 +109,8 @@ def read_catalog(source, on_progress=None):
                                       or (path.name.casefold() == 'parallax joints.pmx' and 'fx' in {part.casefold() for part in section[:-1]})):
                     continue
                 label = path.stem if len(relative.parts) <= 2 else path.parent.name
+                if linked_kind == 'Live2D' and len(relative.parts) <= 2:
+                    label = name[:-len(extension)]
                 entries.append({'name': label, 'path': prefix + relative.as_posix(), 'format': kind})
     return entries
 
@@ -170,6 +184,7 @@ def install_unity_lifecycle(module, source=None):
     screen_enabled = False
     translation_enabled = False
     translation_revision = 0
+    translation_engine = None
     translation_frames = TranslationFrames()
     translation_lock = asyncio.Lock()
     game_enabled = False
@@ -264,7 +279,7 @@ def install_unity_lifecycle(module, source=None):
 
     @module.app.post('/api/unity/mode')
     async def set_mode(payload: dict):
-        nonlocal mode, revision, screen_enabled, game_enabled, translation_enabled
+        nonlocal mode, revision, screen_enabled, game_enabled, translation_enabled, translation_engine
         requested, sequence = payload.get('mode'), payload.get('revision')
         if requested not in ('Companion', 'VTuber', 'Agent') or type(sequence) is not int or sequence < 1:
             return JSONResponse({'error': 'Choose a valid mode and revision.'}, 400)
@@ -290,6 +305,7 @@ def install_unity_lifecycle(module, source=None):
                 meetings.stop()
             if requested != 'Companion':
                 screen_enabled = game_enabled = translation_enabled = False
+                translation_engine = None
                 translation_frames.reset()
             return {'ok': True, 'mode': mode, 'tracking_only': requested == 'VTuber'}
 
@@ -306,7 +322,7 @@ def install_unity_lifecycle(module, source=None):
 
     @module.app.post('/api/unity/screen/translation')
     async def set_translation(payload: dict):
-        nonlocal translation_enabled, translation_revision
+        nonlocal translation_enabled, translation_revision, translation_engine
         from personal_features import features
         enabled, requested = payload.get('enabled'), payload.get('revision')
         if type(enabled) is not bool or type(requested) is not int or requested < 1:
@@ -316,11 +332,13 @@ def install_unity_lifecycle(module, source=None):
         if requested >= translation_revision:
             translation_revision = requested
             translation_enabled = enabled
+            translation_engine = None
             translation_frames.reset()
         return {'enabled':translation_enabled}
 
     @module.app.get('/api/unity/screen/translation')
     async def translate_view():
+        nonlocal translation_engine
         import time
         from personal_features import features
         if mode != 'Companion' or not translation_enabled or features().guest():
@@ -340,11 +358,14 @@ def install_unity_lifecycle(module, source=None):
             state = translation_frames.observe(signature, time.monotonic())
             if state != 'translate':
                 return {'state':state}
-            vision = getattr(module, 'llm', None)
-            if vision is None or (vision.native_camera_model() is None and not (await asyncio.to_thread(module.get_vision_status))['ready']):
-                return JSONResponse({'error':'Select and load a vision-capable AI model, then restart translation.'}, 503)
-            if not current():
-                return {'state':'stopped'}
+            vision = translation_engine
+            if vision is None:
+                vision = await asyncio.to_thread(module.resolve_translation_engine)
+                if not current():
+                    return {'state':'stopped'}
+                if vision is None:
+                    return JSONResponse({'error':module.TRANSLATION_SETUP}, 503)
+                translation_engine = vision
             try:
                 translated = await asyncio.to_thread(vision.translate_screen, encode_desktop_image(frame))
             except Exception:
@@ -710,6 +731,8 @@ def preview_sheet(content):
 
 
 def serve(source, edition='companion'):
+    # Resolve the worker beside this bridge before the backend can shadow it.
+    from unity_tracking_api import install as install_tracking
     os.environ['SAKURA_DESKTOP'] = '1'
     sys.path.insert(0, str(source))
     os.chdir(source)
@@ -740,7 +763,6 @@ def serve(source, edition='companion'):
     gui_server.port = sock.getsockname()[1]
     app._unity_linked_texture_model = lambda relative: texture_model(source, relative)
     install_unity_lifecycle(app, source)
-    from unity_tracking_api import install as install_tracking
     install_tracking(app.app, source)
     from unity_obs_api import install as install_obs
     install_obs(app.app, app.BASE_DIR, app._started_locally)
@@ -763,17 +785,26 @@ def serve(source, edition='companion'):
 def texture_model(source, relative):
     if not isinstance(relative, str) or not relative or len(relative) > 2048:
         raise ValueError('Choose an imported character first.')
-    if relative.startswith(LINKED_PMX_PREFIX):
-        root = linked_pmx_library(source)
-        path = Path(relative[len(LINKED_PMX_PREFIX):])
-        if root is None or path.anchor or '..' in path.parts or path.suffix.lower() != '.pmx':
-            raise ValueError('Choose an existing PMX in the linked library.')
+    for prefix, kind, extension in (
+        (LINKED_PMX_PREFIX, 'pmx', '.pmx'),
+        (LINKED_LIVE2D_PREFIX, 'live2d', '.model3.json'),
+    ):
+        if not relative.startswith(prefix):
+            continue
+        root = linked_library(source, kind)
+        path = Path(relative[len(prefix):])
+        if (root is None or path.anchor or '..' in path.parts or not path.name.lower().endswith(extension)
+                or (kind == 'live2d' and path.parts[0].casefold() == 'items')):
+            raise ValueError('Choose an existing character in the linked library.')
         model = root / path
         if model.resolve() != model or not model.is_file():
-            raise ValueError('Choose an existing PMX in the linked library.')
+            raise ValueError('Choose an existing character in the linked library.')
         return model
     root = (source / 'models').resolve()
-    model = (root / relative).resolve()
+    path = Path(relative)
+    if path.anchor or '..' in path.parts:
+        raise ValueError('Choose an existing character inside the models folder.')
+    model = (root / path).resolve()
     if not model.is_relative_to(root) or not model.is_file() or not (
         model.suffix.lower() in ('.pmx', '.vrm') or model.name.lower().endswith('.model3.json')
     ):
@@ -794,6 +825,8 @@ def pick_visual_asset(video=False):
         window.destroy()
     if not selected:
         return {'cancelled': True}
+    if selected.startswith(('\\\\', '//')):
+        raise ValueError('Choose a file stored on this PC.')
     file = Path(selected).resolve()
     if not file.is_file() or str(file).startswith('\\\\'):
         raise ValueError('Choose a file stored on this PC.')
@@ -811,6 +844,8 @@ def pick_visual_asset(video=False):
             raise ValueError('Image exceeds 16 megapixels.')
         encoded = io.BytesIO()
         image.convert('RGBA').save(encoded, format='PNG')
+    if encoded.tell() > 16 * 1024 * 1024:
+        raise ValueError('Choose an image that encodes to a PNG under 16 MB.')
     return {'image': base64.b64encode(encoded.getvalue()).decode('ascii'), 'name': file.name}
 
 
@@ -830,6 +865,8 @@ def pmx_tool(source, tool, payload):
             window.destroy()
         if not selected:
             return {'cancelled': True}
+        if selected.startswith(('\\\\', '//')):
+            raise ValueError('Choose a file stored on this PC.')
         package = Path(selected).resolve()
         if tool == 'chat-attachment':
             if str(package).startswith('\\\\') or not package.is_file() or not 0 < package.stat().st_size <= 10 * 1024 * 1024:

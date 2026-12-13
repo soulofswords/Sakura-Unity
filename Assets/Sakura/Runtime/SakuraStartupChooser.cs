@@ -332,6 +332,7 @@ namespace Sakura.Unity
                     if (voice != current)
                     {
                         settings["selected_voice"] = voice;
+                        settings["avatar_voice_mode"] = (string)catalog["current"]?["avatar_voice_mode"] ?? "automatic";
                         var preset = voices.OfType<JObject>().First(item => item.Value<string>("id") == voice);
                         if (preset["pth"] != null)
                         {

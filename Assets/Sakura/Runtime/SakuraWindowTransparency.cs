@@ -168,6 +168,8 @@ namespace Sakura.Unity
             {
                 var margins = new Margins();
                 DwmExtendFrameIntoClientArea(handle, ref margins);
+                int windowStyle = 0; // DWMNCRP_USEWINDOWSTYLE
+                DwmSetWindowAttribute(handle, 2, ref windowStyle, sizeof(int));
                 SetResizeFrame(handle, true);
             }
 #endif
@@ -198,6 +200,7 @@ namespace Sakura.Unity
             MaintainWindowFrame();
             int shortcut = System.Threading.Interlocked.Exchange(ref visibilityRequest, 0);
             if (shortcut != 0) VisibilityShortcut?.Invoke(shortcut == 2);
+            if (System.Threading.Interlocked.Exchange(ref commandRequest, 0) != 0) CommandShortcut?.Invoke();
             if ((!transparencyRequested && !Transparent) || Time.unscaledTime < nextTransparencyCheck) return;
             nextTransparencyCheck = Time.unscaledTime + .5f;
             if (!transparencyAgentMode && (Screen.fullScreenMode != lastFullScreenMode || !Transparent)) RefreshTransparency();

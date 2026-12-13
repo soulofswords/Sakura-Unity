@@ -148,10 +148,10 @@ namespace Sakura.Unity
         private void Update()
         {
             if (recording || !Application.isFocused || GetComponent<SakuraAvatarExpressions>()?.SuspendHotkeys == true) return;
+            string key = SakuraAvatarExpressions.PressedHotkey(); if (key == null) return;
             foreach (var document in FindObjectsByType<UIDocument>(FindObjectsSortMode.None))
                 for (var element = document.rootVisualElement.focusController?.focusedElement as VisualElement; element != null; element = element.parent)
                     if (element is TextField || element.GetType().Name.Contains("TextInput")) return;
-            string key = SakuraAvatarExpressions.PressedHotkey(); if (key == null) return;
             var avatarExpressions = GetComponent<SakuraAvatarExpressions>();
             if (avatarExpressions != null && (avatarExpressions.Entries.Any(value => value.Hotkey == key) || avatarExpressions.Actions.Any(value => value.Hotkey == key))) return;
             var preset = profile.presets.FirstOrDefault(value => value.hotkey == key); if (preset == null) return;

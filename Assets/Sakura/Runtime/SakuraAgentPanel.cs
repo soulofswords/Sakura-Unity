@@ -254,9 +254,7 @@ namespace Sakura.Unity
         private void SendMessage()
         {
             if (string.IsNullOrWhiteSpace(goal.value) || backend.Busy || busy || pendingReply != null || Archived) return;
-            string text = goal.value; goal.value = "";
-            status.text = "Message sent to the current Companion model. Task planning uses Planning AI.";
-            Text(text, content, "agent-user-message");
+            string text = goal.value;
             string task = (string)selected?["id"];
             int revision = viewRevision;
             Action<string> handler = null;
@@ -268,7 +266,16 @@ namespace Sakura.Unity
             };
             pendingReply = handler;
             backend.ReplyReceived += pendingReply;
-            backend.SendChat(text, task);
+            if (!backend.SendChat(text, task))
+            {
+                backend.ReplyReceived -= handler;
+                pendingReply = null;
+                status.text = "Sakura could not send the message. Your draft is still here.";
+                return;
+            }
+            goal.value = "";
+            status.text = "Message sent to the current Companion model. Task planning uses Planning AI.";
+            Text(text, content, "agent-user-message");
         }
         public void OpenTask(string id) { if (!alive || !ValidId(id)) return; SelectTab("Tasks"); LoadTask(id); }
 

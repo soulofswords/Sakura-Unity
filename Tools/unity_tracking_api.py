@@ -67,7 +67,9 @@ class TrackingProcess:
                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             try:
-                return self._read(45)
+                # Cold MediaPipe imports on an HDD can exceed 45 seconds.
+                # Keep the startup allowance separate from the frame deadline.
+                return self._read(80)
             except Exception:
                 self.stop()
                 raise

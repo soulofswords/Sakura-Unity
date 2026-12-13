@@ -1,5 +1,5 @@
 using System;
-using System.Collections;
+using System.Net.Http;
 using System.Collections.Generic;
 using System.Linq;
 using Live2D.Cubism.Core;
@@ -7,7 +7,8 @@ using Live2D.Cubism.Framework;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.Networking;
+using System.Threading.Tasks;
+using System.Threading;
 using UniVRM10;
 
 namespace Sakura.Unity
@@ -15,22 +16,43 @@ namespace Sakura.Unity
     // The transport remains on the same authenticated loopback connection as chat.
     public sealed partial class SakuraBackend
     {
-        public void UploadTrackingFrame(byte[] jpeg, int width, int height, Action<string, string> completed, bool cpu = false, bool hands = true, bool pose = true)
-        {
-            if (!Connected || jpeg == null || jpeg.Length == 0 || jpeg.Length > 4 * 1024 * 1024 || width < 1 || height < 1 || width > 1920 || height > 1080)
-            { completed(null, "Invalid or disconnected camera frame."); return; }
-            StartCoroutine(UploadTracking(jpeg, width, height, completed, cpu, hands, pose));
-        }
-        IEnumerator UploadTracking(byte[] jpeg, int width, int height, Action<string, string> completed, bool cpu, bool hands, bool pose)
-        {
-            string route = (cpu ? "/api/unity/tracking/frame" : "/api/tracking/nvidia-ar/frame") + "?width=" + width + "&height=" + height + (cpu ? "&hands=" + hands.ToString().ToLowerInvariant() + "&pose=" + pose.ToString().ToLowerInvariant() : "");
-            using (var request = Request(route))
+        // Reuse the loopback connection. Credentials belong to one request, never client defaults.
+        private static readonly Lazy<HttpClient> TrackingClient = new Lazy<HttpClient>(() =>
+            new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false, UseCookies = false })
             {
-                request.method = "POST"; request.uploadHandler = new UploadHandlerRaw(jpeg); request.SetRequestHeader("Content-Type", "image/jpeg");
-                yield return request.SendWebRequest();
-                completed(request.result == UnityWebRequest.Result.Success ? request.downloadHandler.text : null,
-                    request.result == UnityWebRequest.Result.Success ? null : ResponseError(request.downloadHandler?.text, request.error));
-            }
+                Timeout = TimeSpan.FromSeconds(10),
+                MaxResponseContentBufferSize = 1024 * 1024
+            });
+
+        internal Task<JObject> ProcessCameraFrame(Color32[] pixels, int width, int height, bool cpu, bool hands, bool pose, CancellationToken cancellation)
+        {
+            if (!Connected || identity == null || identity.port < 1 || identity.port > 65535 || string.IsNullOrEmpty(identity.token)
+                || width < 1 || height < 1 || width > 1920 || height > 1080 || pixels?.Length != width * height)
+                throw new InvalidOperationException("Invalid or disconnected camera frame.");
+            string origin = "http://127.0.0.1:" + identity.port;
+            string token = identity.token;
+            string route = (cpu ? "/api/unity/tracking/frame" : "/api/tracking/nvidia-ar/frame") + "?width=" + width + "&height=" + height + (cpu ? "&hands=" + hands.ToString().ToLowerInvariant() + "&pose=" + pose.ToString().ToLowerInvariant() : "");
+            return Task.Run(async () =>
+            {
+                cancellation.ThrowIfCancellationRequested();
+                var jpeg = ImageConversion.EncodeArrayToJPG(pixels,
+                    UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, (uint)width, (uint)height, 0, 78);
+                if (jpeg == null || jpeg.Length == 0 || jpeg.Length > 4 * 1024 * 1024)
+                    throw new InvalidOperationException("Invalid camera image.");
+                using var request = new HttpRequestMessage(HttpMethod.Post, origin + route);
+                request.Headers.Add("X-Sakura-Desktop", token);
+                request.Headers.Add("Origin", origin);
+                request.Headers.ExpectContinue = false;
+                request.Content = new ByteArrayContent(jpeg);
+                request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/jpeg");
+                using var response = await TrackingClient.Value.SendAsync(request, cancellation).ConfigureAwait(false);
+                string json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode)
+                    throw new InvalidOperationException(ResponseError(json, "Camera processing failed (" + (int)response.StatusCode + ")."));
+                if (!cpu || !(JObject.Parse(json)["frame"] is JObject frame)) return null;
+                if (!SakuraTrackingRig.ValidFrame(frame)) throw new ArgumentException("Tracking frame contains invalid or excessive signals.");
+                return frame;
+            });
         }
     }
 
@@ -42,6 +64,8 @@ namespace Sakura.Unity
         public bool Hands = true, Pose = true, Mouth = true;
         public float Smoothing = .07f;
         public string Status { get; private set; } = "Tracking off";
+        public long DetectedFaces { get; private set; }
+        public long ReceivedFrames { get; private set; }
         public bool FaceDetected => Source != InputSource.Off && Source != InputSource.Cursor && sample?["face"] is JObject && Time.unscaledTime - lastFrame < .6f;
         public string PhoneInfo { get; private set; } = "Phone link has not been read.";
         public bool CameraActive => camera != null && camera.isPlaying;
@@ -56,21 +80,25 @@ namespace Sakura.Unity
         public byte[] CapturePhoneJpeg() => Time.unscaledTime - lastPhoneCameraAt < 5f ? lastPhoneCamera : null;
         private InputSource selectedSource = InputSource.Webcam;
         private string selectedCamera;
+        public string SelectedCamera => selectedCamera;
         SakuraBackend backend;
         SakuraAvatarViewport viewport;
         SakuraTrackingRig rig;
         int generation;
-        bool pending, uploadPending, objectCameraMode;
+        bool pending, startingTracker, objectCameraMode;
+        CancellationTokenSource cameraSession;
+        bool uploadPending;
         bool phoneTrackingEnabled;
         bool phoneLinkEnabled, phoneCommandPending;
         float nextPoll, lastFrame = -100, nextCamera;
         float nextPhoneCommandPoll;
         WebCamTexture camera;
         Texture2D cameraPixels;
+        Color32[] trackingPixels;
         JObject sample;
         public string[] InputNames => new[] { "FaceAngleX", "FaceAngleY", "FaceAngleZ", "MouseX", "MouseY" }
-            .Concat(sample?["face"]?["blendshapes"] is JObject scores ? scores.Properties().Select(property => property.Name)
-                : sample?["face"]?["blendshapes"] is JArray values ? values.OfType<JObject>().Select(value => value.Value<string>("categoryName")).Where(value => !string.IsNullOrEmpty(value)) : Enumerable.Empty<string>()).Distinct().Take(520).ToArray();
+            .Concat((sample?["face"] as JObject)?["blendshapes"] is JObject scores ? scores.Properties().Select(property => property.Name)
+                : (sample?["face"] as JObject)?["blendshapes"] is JArray values ? values.OfType<JObject>().Select(value => value.Value<string>("categoryName")).Where(value => !string.IsNullOrEmpty(value)) : Enumerable.Empty<string>()).Distinct().Take(520).ToArray();
         public bool GetInputValue(string name, out float value)
         {
             value = 0;
@@ -87,7 +115,7 @@ namespace Sakura.Unity
                 value = name == "FaceAngleX" ? angles.y : name == "FaceAngleY" ? -angles.x : angles.z; return true;
             }
             if (!FaceDetected) return false;
-            var blend = sample?["face"]?["blendshapes"];
+            var blend = (sample?["face"] as JObject)?["blendshapes"];
             JToken score = blend is JObject map ? map[name] : (blend as JArray)?.OfType<JObject>().FirstOrDefault(row => row.Value<string>("categoryName") == name)?["score"];
             if (score == null || score.Type != JTokenType.Float && score.Type != JTokenType.Integer) return false;
             value = score.Value<float>(); return float.IsFinite(value);
@@ -117,7 +145,7 @@ namespace Sakura.Unity
         public void SetSource(InputSource value)
         {
             if (value != InputSource.Off) selectedSource = value;
-            var old = Source; int revision = ++generation; Source = value; pending = false; sample = null; lastFrame = -100;
+            var old = Source; int revision = ++generation; Source = value; startingTracker = pending = false; sample = null; lastFrame = -100;
             if (old == InputSource.Phone && value != InputSource.Phone) PhoneControl("stop", true);
             phoneTrackingEnabled = value != InputSource.Phone && value != InputSource.Off;
             rig?.ResetTracking(); StopCamera();
@@ -125,12 +153,13 @@ namespace Sakura.Unity
             Notify(value == InputSource.Off ? "Tracking off" : "Waiting for " + value);
             if (backend != null && (value == InputSource.Webcam || value == InputSource.NvidiaAR || value == InputSource.NvidiaExpressionApp))
             {
-                pending = true;
+                startingTracker = pending = true;
                 backend.Api(Route(value) + "/start", "{}", (_, error) =>
                 {
                     if (revision != generation) return;
-                    pending = false;
+                    startingTracker = pending = false;
                     if (error != null) { SetSource(InputSource.Off); Notify(error); }
+                    else if (camera != null && !objectCameraMode) Notify("Tracking started. Waiting for a face.");
                     else Notify(value == InputSource.Webcam ? "CPU tracker ready. Start a native camera below." : value == InputSource.NvidiaAR ? "RTX tracker ready. Start a native camera below." : "NVIDIA tracker started; waiting for camera output.");
                 });
             }
@@ -288,7 +317,19 @@ namespace Sakura.Unity
             }
             catch (Exception error) { Notify(error.Message); return null; }
         }
-        void StopCamera() { if (camera != null) { camera.Stop(); Destroy(camera); camera = null; } if (cameraPixels != null) { Destroy(cameraPixels); cameraPixels = null; } objectCameraMode = false; }
+        void StopCamera()
+        {
+            // Device changes can happen without a source change. Invalidate that session too.
+            var old = cameraSession;
+            cameraSession = null;
+            old?.Cancel();
+            old?.Dispose();
+            if (uploadPending) trackingPixels = null;
+            uploadPending = false;
+            if (camera != null) { camera.Stop(); Destroy(camera); camera = null; }
+            if (cameraPixels != null) { Destroy(cameraPixels); cameraPixels = null; }
+            objectCameraMode = false;
+        }
         public void StartTracking()
         {
             if (Source == InputSource.Off) SetSource(selectedSource);
@@ -496,26 +537,33 @@ namespace Sakura.Unity
         public void Receive(JObject frame)
         {
             if (!SakuraTrackingRig.ValidFrame(frame)) throw new ArgumentException("Tracking frame contains invalid or excessive signals.");
-            sample = frame; lastFrame = Time.unscaledTime; rig?.Accept(frame); Notify("Receiving " + Source + " tracking");
+            ReceiveValidated(frame);
         }
-        void LateUpdate()
+        private void ReceiveValidated(JObject frame)
         {
-            if (objectCameraMode || camera == null || !camera.isPlaying || !camera.didUpdateThisFrame || camera.width < 32 || uploadPending || Time.unscaledTime < nextCamera || backend == null) return;
+            if ((frame["face"] as JObject)?["matrix"] is JArray matrix && matrix.Count == 16) DetectedFaces++;
+            ReceivedFrames++; sample = frame; lastFrame = Time.unscaledTime; rig?.Accept(frame); Notify("Receiving " + Source + " tracking");
+        }
+        async void LateUpdate()
+        {
+            if (startingTracker || objectCameraMode || camera == null || !camera.isPlaying || !camera.didUpdateThisFrame || camera.width < 32 || uploadPending || Time.unscaledTime < nextCamera || backend == null) return;
             nextCamera = Time.unscaledTime + .033f;
-            if (camera.width > 1920 || camera.height > 1080) { StopCamera(); Notify("Camera supplied oversized frames. Choose a lower camera resolution."); return; }
+            int width = camera.width, height = camera.height, revision = generation;
+            if (width > 1920 || height > 1080) { StopCamera(); Notify("Camera supplied oversized frames. Choose a lower camera resolution."); return; }
+            var session = cameraSession ??= new CancellationTokenSource();
             try
             {
-                if (cameraPixels == null || cameraPixels.width != camera.width || cameraPixels.height != camera.height) { if (cameraPixels != null) Destroy(cameraPixels); cameraPixels = new Texture2D(camera.width, camera.height, TextureFormat.RGB24, false); }
-                cameraPixels.SetPixels32(camera.GetPixels32()); cameraPixels.Apply(); uploadPending = true; int revision = generation;
+                uploadPending = true;
+                if (trackingPixels == null || trackingPixels.Length != width * height)
+                    trackingPixels = new Color32[width * height];
+                var pixels = camera.GetPixels32(trackingPixels);
                 bool cpu = Source == InputSource.Webcam;
-                backend.UploadTrackingFrame(cameraPixels.EncodeToJPG(78), camera.width, camera.height, (json, error) =>
-                {
-                    uploadPending = false; if (revision != generation) return;
-                    if (error != null) { Notify(error); return; }
-                    if (cpu) { try { var result = JObject.Parse(json); if (result["frame"] is JObject received) Receive(received); } catch (Exception exception) { Notify(exception.Message); } }
-                }, cpu, Hands, Pose);
+                // Hold the reusable pixel buffer until encoding, upload and validation finish.
+                var received = await backend.ProcessCameraFrame(pixels, width, height, cpu, Hands, Pose, session.Token);
+                if (this != null && revision == generation && cameraSession == session && backend != null && received != null) ReceiveValidated(received);
             }
-            catch (Exception error) { uploadPending = false; Notify(error.Message); }
+            catch (Exception error) { if (this != null && revision == generation && cameraSession == session) Notify(error.Message); }
+            finally { if (cameraSession == session) uploadPending = false; }
         }
         void OnDisable() { SetSource(InputSource.Off); if (viewport?.Idle != null) viewport.Idle.MotionOwned = false; }
     }
@@ -540,6 +588,8 @@ namespace Sakura.Unity
         Vector2 cursor;
         readonly Dictionary<Transform, Quaternion> rest = new Dictionary<Transform, Quaternion>();
         readonly Dictionary<Transform, Quaternion> writes = new Dictionary<Transform, Quaternion>();
+        readonly Dictionary<string, CubismParameter> parameters = new Dictionary<string, CubismParameter>();
+        readonly List<SkinnedMeshRenderer> morphTargets = new List<SkinnedMeshRenderer>();
         readonly Dictionary<CubismParameter, float> parameterRest = new Dictionary<CubismParameter, float>();
         readonly Dictionary<string, float> scores = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, float> smoothedScores = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
@@ -549,13 +599,15 @@ namespace Sakura.Unity
             if (owner != null) return; owner = tracking; cubism = GetComponent<CubismModel>(); vrm = GetComponent<Vrm10Instance>();
             head = Bone(HumanBodyBones.Head, "頭", "head"); chest = Bone(HumanBodyBones.Chest, "上半身", "chest");
             foreach (var bone in GetComponentsInChildren<Transform>(true)) rest[bone] = bone.localRotation;
-            if (cubism != null) { foreach (var parameter in cubism.Parameters) parameterRest[parameter] = parameter.DefaultValue; var controller = GetComponent<CubismUpdateController>(); HasUpdateController = controller != null; controller?.Refresh(); }
+            if (cubism != null) { foreach (var parameter in cubism.Parameters) { parameterRest[parameter] = parameter.DefaultValue; if (!string.IsNullOrEmpty(parameter.Id)) parameters[parameter.Id] = parameter; } var controller = GetComponent<CubismUpdateController>(); HasUpdateController = controller != null; controller?.Refresh(); }
         }
+        readonly Dictionary<HumanBodyBones, Transform> trackingBones = new Dictionary<HumanBodyBones, Transform>();
         Transform Bone(HumanBodyBones id, params string[] aliases)
         {
+            if (trackingBones.TryGetValue(id, out var cached)) return cached;
             var animator = GetComponent<Animator>();
-            if (animator != null && animator.isHuman) { var bone = animator.GetBoneTransform(id); if (bone != null) return bone; }
-            return GetComponentsInChildren<Transform>(true).FirstOrDefault(item => aliases.Any(alias => string.Equals(alias, item.name, StringComparison.OrdinalIgnoreCase)));
+            if (animator != null && animator.isHuman) { var bone = animator.GetBoneTransform(id); if (bone != null) return trackingBones[id] = bone; }
+            return trackingBones[id] = GetComponentsInChildren<Transform>(true).FirstOrDefault(item => aliases.Any(alias => string.Equals(alias, item.name, StringComparison.OrdinalIgnoreCase)));
         }
         public static bool ValidFrame(JObject value)
         {
@@ -580,8 +632,21 @@ namespace Sakura.Unity
             if (pose != null && pose.Type != JTokenType.Null && (!(pose is JObject) || !Points(pose["landmarks"], 33) || (pose["world"] != null && pose["world"].Type != JTokenType.Null && !Points(pose["world"], 33)))) return false;
             return value["handTrackingEnabled"] == null || value["handTrackingEnabled"].Type == JTokenType.Boolean;
         }
-        public void Accept(JObject value) { frame = value; cursor = Vector2.zero; }
-        public void Cursor(Vector2 point) { frame = null; cursor = point; }
+        private bool hasRotation, poseReady, handsReady;
+        private readonly List<(Transform bone, Quaternion offset)> poseOffsets = new List<(Transform, Quaternion)>(5);
+        private readonly List<(Transform bone, Quaternion offset)> handOffsets = new List<(Transform, Quaternion)>(30);
+        private Quaternion packetRotation;
+        public void Accept(JObject value)
+        {
+            frame = value;
+            cursor = Vector2.zero;
+            poseReady = handsReady = false;
+            poseOffsets.Clear();
+            handOffsets.Clear();
+            hasRotation = FaceRotation(value?["face"] as JObject, out packetRotation);
+            ReadScores();
+        }
+        public void Cursor(Vector2 point) { if (frame != null) Accept(null); cursor = point; }
         public static bool FaceRotation(JObject face, out Quaternion result)
         {
             result = Quaternion.identity; var values = face?["matrix"] as JArray; if (values == null || values.Count != 16) return false;
@@ -599,7 +664,7 @@ namespace Sakura.Unity
         }
         public void ResetTracking(bool preserveCalibration = false)
         {
-            frame = null; cursor = Vector2.zero;
+            Accept(null);
             if (!preserveCalibration) calibrated = false;
             smooth = Quaternion.identity;
             foreach (var item in writes) if (item.Key != null) item.Key.localRotation = rest[item.Key]; writes.Clear();
@@ -617,24 +682,41 @@ namespace Sakura.Unity
             bone.localRotation = rest[bone] * rotation; writes[bone] = bone.localRotation;
         }
         public static float Blink(float value) { float t = Mathf.Clamp01((value - .12f) / .48f); return t * t * (3 - 2 * t); }
-        void ApplyFace()
+        // Decode each validated packet once. Smoothing and mouth overrides still run per render.
+        void ReadScores()
         {
             scores.Clear();
-            var blend = frame?["face"]?["blendshapes"];
-            if (blend is JObject map) { foreach (var property in map.Properties().Take(512)) if (float.TryParse(property.Value.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float number)) scores[property.Name] = Mathf.Clamp01(number); }
-            else if (blend is JArray list) { foreach (var item in list.OfType<JObject>().Take(512)) { string name = item.Value<string>("categoryName"); if (name != null) scores[name] = Mathf.Clamp01(item.Value<float?>("score") ?? 0); } }
+            var blend = (frame?["face"] as JObject)?["blendshapes"];
+            if (blend is JObject map)
+            {
+                foreach (var property in map.Properties())
+                    scores[property.Name] = Mathf.Clamp01(property.Value.Value<float>());
+            }
+            else if (blend is JArray list)
+            {
+                foreach (var item in list.OfType<JObject>())
+                    if (item.Value<string>("categoryName") is string name)
+                        scores[name] = Mathf.Clamp01(item.Value<float?>("score") ?? 0);
+            }
+        }
+        void ApplyFace()
+        {
             float Score(string key) => scores.TryGetValue(key, out float value) ? value : 0;
             float left = Blink(Score("eyeBlinkLeft")), right = Blink(Score("eyeBlinkRight"));
+            // Cubism uses parameters, never 3D mesh morphs.
+            if (cubism != null)
+            {
+                Parameter("ParamEyeLOpen", 1 - left); Parameter("ParamEyeROpen", 1 - right); Parameter("ParamMouthOpenY", owner.Mouth ? Score("jawOpen") : 0);
+                return;
+            }
             scores["blinkLeft"] = left; scores["blinkRight"] = right; scores["blink"] = (left + right) / 2;
             scores["aa"] = owner.Mouth ? Score("jawOpen") : 0; scores["あ"] = scores["aa"]; scores["まばたき"] = scores["blink"];
             scores["ウィンク"] = left; scores["ウィンク右"] = right;
+            // Refresh once per pass so newly attached meshes still participate.
+            if (vrm == null) GetComponentsInChildren(false, morphTargets);
             foreach (var name in previousScores) if (!scores.ContainsKey(name)) Morph(name, 0);
             previousScores.Clear();
             foreach (var value in scores) { float target = !owner.Mouth && (value.Key.StartsWith("mouth", StringComparison.OrdinalIgnoreCase) || value.Key == "jawOpen") ? 0 : value.Value; Morph(value.Key, SmoothScore(value.Key, target)); previousScores.Add(value.Key); }
-            if (cubism != null)
-            {
-                Parameter("ParamEyeLOpen", 1 - left); Parameter("ParamEyeROpen", 1 - right); Parameter("ParamMouthOpenY", scores["aa"]);
-            }
         }
         float SmoothScore(string name, float value)
         {
@@ -648,11 +730,16 @@ namespace Sakura.Unity
         void Morph(string name, float value)
         {
             var expressions = GetComponent<SakuraAvatarExpressions>();
-            if (expressions != null && expressions.Entries.Any(entry => entry.Active && string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase))) return;
+            if (expressions != null)
+            {
+                var entries = expressions.Entries;
+                for (int i = 0; i < entries.Count; i++)
+                    if (entries[i].Active && string.Equals(entries[i].Name, name, StringComparison.OrdinalIgnoreCase)) return;
+            }
             if (vrm != null) { foreach (var key in vrm.Runtime.Expression.ExpressionKeys) if (string.Equals(key.Name, name, StringComparison.OrdinalIgnoreCase)) vrm.Runtime.Expression.SetWeight(key, value); }
-            else { foreach (var renderer in GetComponentsInChildren<SkinnedMeshRenderer>()) { if (renderer.sharedMesh == null) continue; int index = renderer.sharedMesh.GetBlendShapeIndex(name); if (index >= 0) renderer.SetBlendShapeWeight(index, value * 100); } }
+            else { foreach (var renderer in morphTargets) { if (renderer == null || renderer.sharedMesh == null) continue; int index = renderer.sharedMesh.GetBlendShapeIndex(name); if (index >= 0) renderer.SetBlendShapeWeight(index, value * 100); } }
         }
-        void Parameter(string id, float value) { if (cubism == null) return; var parameter = cubism.Parameters.FirstOrDefault(item => item.Id == id); if (parameter != null) parameter.Value = Mathf.Clamp(value, parameter.MinimumValue, parameter.MaximumValue); }
+        void Parameter(string id, float value) { if (parameters.TryGetValue(id, out var parameter) && parameter != null) parameter.Value = Mathf.Clamp(value, parameter.MinimumValue, parameter.MaximumValue); }
         public void OnLateUpdate()
         {
             if (!Active || cubism == null) return; ApplyFace();
@@ -667,7 +754,7 @@ namespace Sakura.Unity
         Quaternion HeadTarget()
         {
             var target = CursorHeadRotation(cursor, cubism != null);
-            if (FaceRotation(frame?["face"] as JObject, out var rotation)) { if (!calibrated) { neutral = rotation; calibrated = true; } target = Quaternion.Inverse(neutral) * rotation; }
+            if (hasRotation) { if (!calibrated) { neutral = packetRotation; calibrated = true; } target = Quaternion.Inverse(neutral) * packetRotation; }
             float speed = Quaternion.Angle(smooth, target);
             float response = speed > 12 ? .45f : speed > 4 ? .7f : 1f;
             smooth = Quaternion.Slerp(smooth, target, 1 - Mathf.Exp(-Mathf.Min(Time.unscaledDeltaTime, .1f) / Mathf.Max(.01f, owner.Smoothing * response))); return smooth;
@@ -676,9 +763,18 @@ namespace Sakura.Unity
         {
             if (!Active) return;
             if (cubism != null) { if (!HasUpdateController) OnLateUpdate(); return; }
-            Rotate(head, HeadTarget()); ApplyFace();
-            if (owner.Pose) ApplyPose();
-            if (owner.Hands && frame?.Value<bool?>("handTrackingEnabled") != false) ApplyHands();
+            Rotate(head, HeadTarget()); if (vrm == null) ApplyFace();
+            // The rig is restored every Update, but joint angles only change with the camera packet.
+            if (owner.Pose)
+            {
+                if (!poseReady) { DecodePose(); poseReady = true; }
+                foreach (var joint in poseOffsets) Rotate(joint.bone, joint.offset);
+            }
+            if (owner.Hands && frame?.Value<bool?>("handTrackingEnabled") != false)
+            {
+                if (!handsReady) { DecodeHands(); handsReady = true; }
+                foreach (var joint in handOffsets) Rotate(joint.bone, joint.offset);
+            }
         }
         static bool Point(JArray array, int index, out Vector3 value)
         {
@@ -686,23 +782,23 @@ namespace Sakura.Unity
             if (point["x"] == null || point["y"] == null || point["z"] == null) return false;
             value = new Vector3(-point.Value<float>("x"), -point.Value<float>("y"), point.Value<float>("z")); return true;
         }
-        void ApplyPose()
+        void DecodePose()
         {
-            var points = frame?["pose"]?["landmarks"] as JArray;
-            if (Point(points, 11, out var left) && Point(points, 12, out var right)) Rotate(chest, Quaternion.Euler(0, 0, Mathf.Clamp(Mathf.Atan2(right.y - left.y, Mathf.Abs(right.x - left.x)) * Mathf.Rad2Deg, -20, 20)));
+            if (!((frame?["pose"] as JObject)?["landmarks"] is JArray points)) return;
+            if (Point(points, 11, out var left) && Point(points, 12, out var right)) poseOffsets.Add((chest, Quaternion.Euler(0, 0, Mathf.Clamp(Mathf.Atan2(right.y - left.y, Mathf.Abs(right.x - left.x)) * Mathf.Rad2Deg, -20, 20))));
             foreach (bool isLeft in new[] { true, false })
             {
                 int start = isLeft ? 11 : 12; string side = isLeft ? "左" : "右";
                 if (!Point(points, start, out var shoulder) || !Point(points, start + 2, out var elbow) || !Point(points, start + 4, out var wrist)) continue;
                 var upper = Bone(isLeft ? HumanBodyBones.LeftUpperArm : HumanBodyBones.RightUpperArm, side + "腕"); var lower = Bone(isLeft ? HumanBodyBones.LeftLowerArm : HumanBodyBones.RightLowerArm, side + "ひじ", side + "肘");
                 Vector3 restDirection = isLeft ? Vector3.left : Vector3.right;
-                if ((elbow - shoulder).sqrMagnitude > .0001f) Rotate(upper, Quaternion.FromToRotation(restDirection, (elbow - shoulder).normalized));
-                float bend = 180 - Vector3.Angle(shoulder - elbow, wrist - elbow); Rotate(lower, Quaternion.Euler(0, Mathf.Clamp(bend, 0, 145) * (isLeft ? 1 : -1), 0));
+                if ((elbow - shoulder).sqrMagnitude > .0001f) poseOffsets.Add((upper, Quaternion.FromToRotation(restDirection, (elbow - shoulder).normalized)));
+                float bend = 180 - Vector3.Angle(shoulder - elbow, wrist - elbow); poseOffsets.Add((lower, Quaternion.Euler(0, Mathf.Clamp(bend, 0, 145) * (isLeft ? 1 : -1), 0)));
             }
         }
-        void ApplyHands()
+        void DecodeHands()
         {
-            var hands = frame?["hands"] as JArray; if (hands == null) return;
+            var hands = frame?["hands"] as JArray; if (hands == null || hands.Count == 0) return;
             string[] fingers = { "親指", "人指", "中指", "薬指", "小指" }; string[] english = { "Thumb", "Index", "Middle", "Ring", "Little" };
             foreach (var hand in hands.OfType<JObject>().Take(2))
             {
@@ -717,7 +813,7 @@ namespace Sakura.Unity
                     int digit = finger == 0 ? segment : segment + 1;
                     var bone = Bone(id, (left ? "左" : "右") + fingers[finger] + digit, (left ? "左" : "右") + fingers[finger] + "０１２３"[digit]);
                     float curl = Mathf.Clamp(180 - Vector3.Angle(a - b, c - b), 0, 97);
-                    Rotate(bone, Quaternion.Euler(0, 0, curl * (left ? -1 : 1)));
+                    handOffsets.Add((bone, Quaternion.Euler(0, 0, curl * (left ? -1 : 1))));
                 }
             }
         }

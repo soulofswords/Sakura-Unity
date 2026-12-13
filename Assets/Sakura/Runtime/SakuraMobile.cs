@@ -17,6 +17,7 @@ namespace Sakura.Unity
     {
         private VisualElement root, settings, chat, controls, chooser;
         private Label mobileModeLabel;
+        private VisualElement mobileUpdateBar;
         private IVisualElementScheduledItem safeAreaRefresh;
         private ScrollView messages;
         private Label status;
@@ -102,6 +103,10 @@ namespace Sakura.Unity
             header.Add(new Button(ShowChooser) { text = "Modes" });
             settingsButton = new Button(ShowSettings) { text = "Settings" };
             header.Add(settingsButton);
+            // Keep a new release visible after leaving the mode chooser, without crowding the phone header.
+            mobileUpdateBar = new VisualElement();
+            root.Add(mobileUpdateBar);
+            SakuraUpdates.For(this).Attach(mobileUpdateBar, header: true);
             var stage = new VisualElement(); stage.AddToClassList("mobile-stage"); root.Add(stage);
             viewport = GetComponent<SakuraAvatarViewport>() ?? gameObject.AddComponent<SakuraAvatarViewport>(); viewport.Attach(stage);
             viewport.StatusChanged += SetStatus;
@@ -187,6 +192,7 @@ namespace Sakura.Unity
             CancelRecognition();
             experience = edition = "";
             settingsButton.SetEnabled(false);
+            mobileUpdateBar.style.display = DisplayStyle.None;
             mobileModeLabel.text = "Sakura Mobile";
             settings?.RemoveFromHierarchy(); settings = null;
             chooser?.RemoveFromHierarchy();
@@ -198,6 +204,7 @@ namespace Sakura.Unity
             AddMode("vtuber", "VTuber", "Animate your character with face tracking.");
             AddMode("pc", "Connect to Windows or Mac", "Use your desktop chat or VTuber controls from this phone.");
 
+            SakuraUpdates.For(this).Attach(chooser);
             void AddMode(string mode, string title, string description)
             {
                 var card = new Button(() => OpenMode(mode));
@@ -216,6 +223,7 @@ namespace Sakura.Unity
         {
             experience = mode; edition = "";
             settingsButton.SetEnabled(true);
+            mobileUpdateBar.style.display = DisplayStyle.Flex;
             mobileModeLabel.text = mode == "phone" ? "Companion" : mode == "vtuber" ? "VTuber" : "Desktop link";
             chooser?.RemoveFromHierarchy(); chooser = null;
             history = PreferDesktop ? new JArray() : localHistory;
@@ -343,6 +351,7 @@ namespace Sakura.Unity
                     settings.RemoveFromHierarchy(); settings = null;
                     StartCoroutine(ConnectDesktop(host, pin, token, pairingCode));
                 }) { text = "Connect" });
+                SakuraUpdates.For(this).Attach(settings);
                 return;
             }
             if (experience == "phone")
@@ -413,6 +422,7 @@ namespace Sakura.Unity
                 if (Application.platform == RuntimePlatform.Android)
                     settings.Add(new Button(ShowPhoneApps) { text = "Open an installed app" });
             }
+            SakuraUpdates.For(this).Attach(settings);
             settings.Add(new Label("Characters"));
             settings.Add(new Button(ShowCloudLibrary) { text = "Sakura cloud models" });
             settings.Add(new Button(() =>

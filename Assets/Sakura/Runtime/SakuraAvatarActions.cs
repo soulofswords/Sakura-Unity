@@ -33,6 +33,28 @@ namespace Sakura.Unity
         string action, location = "home";
         bool looping, wasSleeping;
         int roamIndex;
+        private bool desktopPose;
+        private float desktopGait, desktopYaw, desktopSit, desktopWalk, desktopHumanHeight;
+        private float desktopTurnFrom, desktopTurnTo, desktopTurnTime;
+        private int desktopWalkDirection;
+        private const float DesktopStrideSeconds = 1.2f;
+        private const float DesktopStanceFraction = .6f;
+        private float desktopReactionTime, desktopWaveTime;
+        private readonly SakuraDesktopIdle desktopIdle = new();
+        private SakuraDesktopProps desktopProps;
+        internal bool DesktopActivityHoldsPosition => desktopPose && desktopIdle.HoldsPosition;
+        internal bool DesktopNapNeedsSpace => desktopIdle.Activity == SakuraDesktopActivity.Nap;
+        private bool desktopHeadPat;
+        private Vector3 desktopForward, desktopGround;
+        private Vector2 desktopAttention;
+        private readonly DesktopLeg[] desktopLegs = new DesktopLeg[2];
+
+        private struct DesktopLeg
+        {
+            internal Transform Thigh, Knee, Foot;
+            internal float UpperLength, LowerLength;
+            internal Vector3 RestFoot;
+        }
         static readonly string[] RoomActions = { "home", "desk", "mirror", "bed", "sit", "walk", "roam", "explore", "nod", "shake_head", "stretch" };
         static readonly string[] Gestures = { "groove", "step", "wave", "twist", "disco", "march", "hands_both", "hand_left", "hand_right", "greeting_wave", "chest_tap", "laugh", "laugh_bend" };
 
@@ -55,6 +77,7 @@ namespace Sakura.Unity
             Bone("leftElbow", HumanBodyBones.LeftLowerArm, "左ひじ", "左肘", "leftElbow"); Bone("rightElbow", HumanBodyBones.RightLowerArm, "右ひじ", "右肘", "rightElbow");
             Bone("leftWrist", HumanBodyBones.LeftHand, "左手首", "leftWrist"); Bone("rightWrist", HumanBodyBones.RightHand, "右手首", "rightWrist");
             Bone("leftThigh", HumanBodyBones.LeftUpperLeg, "左足", "leftLeg", "leftThigh"); Bone("rightThigh", HumanBodyBones.RightUpperLeg, "右足", "rightLeg", "rightThigh");
+            Bone("leftFoot", HumanBodyBones.LeftFoot, "左足首", "leftFoot", "leftAnkle"); Bone("rightFoot", HumanBodyBones.RightFoot, "右足首", "rightFoot", "rightAnkle");
             Bone("leftKnee", HumanBodyBones.LeftLowerLeg, "左ひざ", "左膝", "leftKnee"); Bone("rightKnee", HumanBodyBones.RightLowerLeg, "右ひざ", "右膝", "rightKnee");
             var renderers = root.GetComponentsInChildren<Renderer>();
             if (renderers.Length == 0) return false;
@@ -77,7 +100,14 @@ namespace Sakura.Unity
         public void Stop()
         {
             SakuraHandRaising.Cancel(avatar);
-            Restore(); action = null; looping = false; route.Clear();
+            if (desktopPose)
+            {
+                desktopIdle.Reset();
+                desktopProps?.Dispose();
+                desktopProps = null;
+                idle?.SetDesktopEyeClosure(0);
+            }
+            Restore(); action = null; desktopPose = false; looping = false; route.Clear();
             if (idle != null) idle.MotionOwned = false;
             if (avatar != null) { avatar.transform.position = home; avatar.transform.rotation = homeRotation; }
             if (wasSleeping) { wasSleeping = false; SleepChanged?.Invoke(false); }
@@ -98,7 +128,7 @@ namespace Sakura.Unity
         public void ClearPoints() { Stop(); if (roomItem == null) return; roomItem.markers.Clear(); roomItem.route.Clear(); Stage.Save(); }
         public bool Dispatch(JObject reply)
         {
-            if (reply == null) return false;
+            if (desktopPose || reply == null) return false;
             string motion = (string)reply?["avatar_motion"];
             if (!string.IsNullOrEmpty(motion)) Debug.Log("[Sakura] motion " + motion);
             string room = reply?["room_action"]?.Type == JTokenType.String ? (string)reply["room_action"] : (string)reply?["room_action"]?["action"];
@@ -120,12 +150,467 @@ namespace Sakura.Unity
         }
         public bool Gesture(string name)
         {
-            if (!Gestures.Contains(name) || TrackingOwnsMotion || !Bind()) return false;
+            if (desktopPose || !Gestures.Contains(name) || TrackingOwnsMotion || !Bind()) return false;
             if (name == "greeting_wave") return SakuraHandRaising.Play(avatar, this);
             Stop(); Begin(name); duration = 0; looping = new[] { "groove", "step", "wave", "twist", "disco", "march", "hands_both", "hand_left", "hand_right" }.Contains(name); return true;
         }
+        internal bool BeginDesktopPose()
+        {
+            if (TrackingOwnsMotion || !Bind()) return false;
+            for (int i = 0; i < desktopLegs.Length; i++)
+            {
+                string side = i == 0 ? "left" : "right";
+                if (!bones.TryGetValue(side + "Thigh", out var thigh) ||
+                    !bones.TryGetValue(side + "Knee", out var knee) ||
+                    !bones.TryGetValue(side + "Foot", out var foot)) return false;
+                desktopLegs[i] = new DesktopLeg { Thigh = thigh, Knee = knee, Foot = foot };
+            }
+            Stop();
+            Begin("desktop");
+            desktopPose = true;
+            idle?.SetDesktopEyeClosure(0, force: true);
+            desktopGait = desktopYaw = desktopSit = desktopWalk = desktopReactionTime = desktopWaveTime = 0;
+            desktopWalkDirection = 0;
+            desktopTurnFrom = desktopTurnTo = desktopTurnTime = 0;
+            desktopIdle.Reset();
+            desktopAttention = Vector2.zero;
+            desktopForward = avatar.transform.InverseTransformDirection(Vector3.Cross(Vector3.up,
+                desktopLegs[0].Thigh.position - desktopLegs[1].Thigh.position).normalized);
+            var renderers = avatar.GetComponentsInChildren<SkinnedMeshRenderer>();
+            var feet = (desktopLegs[0].Foot.position + desktopLegs[1].Foot.position) * .5f;
+            float ground = float.PositiveInfinity;
+            foreach (var renderer in renderers)
+            {
+                float bottom = renderer.bounds.min.y;
+                if (bottom >= feet.y - height * .12f && bottom <= feet.y) ground = Mathf.Min(ground, bottom);
+            }
+            if (float.IsPositiveInfinity(ground)) ground = feet.y - .045f * height;
+            desktopGround = avatar.transform.InverseTransformPoint(new Vector3(feet.x, ground, feet.z));
+            desktopHumanHeight = bones.TryGetValue("head", out var desktopHead)
+                ? Mathf.Max(.05f, desktopHead.position.y - ground) : height;
+            for (int i = 0; i < desktopLegs.Length; i++)
+            {
+                ref var leg = ref desktopLegs[i];
+                leg.UpperLength = Vector3.Distance(leg.Thigh.position, leg.Knee.position);
+                leg.LowerLength = Vector3.Distance(leg.Knee.position, leg.Foot.position);
+                leg.RestFoot = avatar.transform.InverseTransformPoint(leg.Foot.position);
+            }
+            return true;
+        }
+
+        // The stance foot moves back linearly as the window moves forward.
+        // The other foot lifts and eases out into its next contact.
+        public static Vector2 DesktopFootStep(float cycle)
+        {
+            float phase = Mathf.Repeat(cycle, 1f);
+            if (phase <= DesktopStanceFraction) return new Vector2(1f - 2f * phase / DesktopStanceFraction, 0);
+            float swing = (phase - DesktopStanceFraction) / (1 - DesktopStanceFraction);
+            float lift = Mathf.Sin(Mathf.PI * swing);
+            return new Vector2(Mathf.SmoothStep(-1, 1, swing), lift * lift);
+        }
+
+        public static float AdvanceDesktopStride(float phase, float normalizedSpeed, float seconds) =>
+            Mathf.Repeat(phase + Mathf.Abs(normalizedSpeed) * seconds / DesktopStrideSeconds, 1);
+
+        public static float DesktopArmSwing(float phase) =>
+            (DesktopFootStep(phase + .5f).x - DesktopFootStep(phase).x) * .5f;
+
+        public static float DesktopHalfStride(float viewHeight) =>
+            viewHeight * SakuraWindow.OutsideSpeedPerViewHeight * DesktopStrideSeconds * DesktopStanceFraction * .5f;
+
+        internal float UpdateDesktopPose(bool sit, bool airborne, float movement, bool animateIdle, Vector2 attention, float seconds)
+        {
+            if (!desktopPose || avatar == null || avatar != Viewport.AvatarRoot || Viewport.RenderCamera == null)
+                return .18f;
+            foreach (var entry in rest)
+                if (entry.Key != null) entry.Key.localRotation = entry.Value;
+
+            var body = avatar.transform;
+            var camera = Viewport.RenderCamera;
+            Vector3 viewer = Vector3.ProjectOnPlane(-camera.transform.forward, Vector3.up).normalized;
+            Vector3 neutral = homeRotation * desktopForward;
+            float turn = Vector3.SignedAngle(neutral, viewer, Vector3.up);
+            bool walking = Mathf.Abs(movement) > .004f && !airborne;
+            int direction = walking ? (movement < 0 ? -1 : 1) : 0;
+            if (walking)
+                turn += Vector3.SignedAngle(viewer, camera.transform.right * direction, Vector3.up);
+            desktopIdle.Tick(seconds, animateIdle && desktopWaveTime <= 0 && desktopReactionTime <= 0,
+                !walking && desktopWalk <= .01f, airborne, sit && !walking && !airborne);
+            float activityWeight = desktopIdle.Weight;
+            var activity = desktopIdle.Activity;
+            float nap = activity == SakuraDesktopActivity.Nap ? activityWeight : 0;
+            float restPose = activity == SakuraDesktopActivity.Rest ? activityWeight : 0;
+            float sway = activity == SakuraDesktopActivity.Sway ? activityWeight * Mathf.Sin(desktopIdle.PoseTime * 5) : 0;
+            if (direction != desktopWalkDirection || Mathf.Abs(Mathf.DeltaAngle(desktopTurnTo, turn)) > 1)
+            {
+                desktopTurnFrom = desktopYaw;
+                desktopTurnTo = turn;
+                desktopTurnTime = 0;
+                desktopWalkDirection = direction;
+                if (walking && desktopWalk <= .01f) desktopGait = .17f;
+            }
+            desktopTurnTime += seconds;
+            desktopYaw = Mathf.LerpAngle(desktopTurnFrom, desktopTurnTo,
+                Smooth(desktopTurnTime / (walking ? .29f : .35f)));
+            desktopWalk = Mathf.MoveTowards(desktopWalk, walking ? 1 : 0, seconds / (walking ? .15f : .22f));
+            desktopSit = Mathf.MoveTowards(desktopSit, sit && !airborne && !walking ? 1 : 0, seconds * 2.7f);
+            if (walking) desktopGait = AdvanceDesktopStride(desktopGait, movement, seconds);
+
+            body.rotation = Quaternion.AngleAxis(desktopYaw, Vector3.up) * homeRotation;
+            Vector3 forward = body.TransformDirection(desktopForward);
+            Vector3 across = Vector3.Cross(Vector3.up, forward);
+            float seat = Mathf.SmoothStep(0, 1, desktopSit);
+            float legLength = desktopLegs[0].UpperLength + desktopLegs[0].LowerLength;
+            float cycle = desktopGait * Mathf.PI * 2;
+            float bounce = .5f - .5f * Mathf.Cos(2 * cycle);
+            float strideBlend = Smooth(desktopWalk);
+            float crouch = Mathf.Lerp(.036f + .024f * bounce, .26f, seat);
+            float dip = Mathf.Max(crouch * Mathf.Max(desktopWalk, seat), (1 - seat) * (.46f * nap + .12f * restPose));
+            body.position = home - Vector3.up * (legLength * dip) + across *
+                (legLength * (sway * .07f + Mathf.Sin(cycle) * .012f * strideBlend));
+
+            float armSwing = DesktopArmSwing(desktopGait) * desktopWalk;
+            desktopAttention = Vector2.Lerp(desktopAttention, walking || airborne || !animateIdle ? Vector2.zero : attention,
+                1 - Mathf.Exp(-7 * seconds));
+            Rotate("head", -desktopAttention.y * .24f, desktopAttention.x * .42f);
+            Rotate("torso", -.04f * desktopWalk + .04f * seat, .07f * armSwing);
+            PoseDesktopArm("left", forward * (armSwing * .33f) - across * .19f, desktopWalk * .82f);
+            PoseDesktopArm("right", forward * (-armSwing * .33f) + across * .19f, desktopWalk * .82f);
+            if (strideBlend > 0)
+            {
+                TiltDesktopBone("leftElbow", across, (9 + 9 * Mathf.Max(0, armSwing)) * strideBlend);
+                TiltDesktopBone("rightElbow", across, (11 + 8 * Mathf.Max(0, -armSwing)) * strideBlend);
+                TiltDesktopBone("head", Vector3.up, Mathf.DeltaAngle(desktopYaw, desktopTurnTo) * .16f);
+            }
+            else if (animateIdle && !airborne && nap == 0 && activityWeight < 1)
+            {
+                float weight = 1 - activityWeight;
+                float shift = Mathf.Sin(Time.unscaledTime * 1.18f) * weight;
+                TiltDesktopBone("torso", forward, shift * 2.6f);
+                TiltDesktopBone("head", forward, -shift * 1.8f);
+                TiltDesktopBone("leftElbow", across, 9 * weight);
+                TiltDesktopBone("rightElbow", across, 12 * weight);
+            }
+            if (!walking && !airborne) PoseDesktopIdle(activity, activityWeight, forward, across, animateIdle);
+            else desktopProps?.Hide();
+            float blinkPhase = Mathf.Repeat(Time.unscaledTime, 4.35f) / .18f;
+            float blink = idle?.Blinking == true ? Mathf.Sin(Mathf.PI * Mathf.Clamp01(blinkPhase)) : 0;
+            idle?.SetDesktopEyeClosure(Mathf.Max(blink, nap * Smooth((desktopIdle.PoseTime - .35f) / .9f)));
+            UpdateDesktopReactions(forward, across, seconds);
+
+            float groundY = float.PositiveInfinity;
+            float groundViewport = 0;
+            var ground = body.TransformPoint(desktopGround);
+            float cameraDepth = camera.WorldToViewportPoint(ground).z;
+            float viewHeight = camera.orthographic ? camera.orthographicSize * 2 :
+                2 * cameraDepth * Mathf.Tan(camera.fieldOfView * .5f * Mathf.Deg2Rad);
+            float halfStride = Mathf.Clamp(DesktopHalfStride(viewHeight), 0, legLength * .38f);
+            float turnAge = desktopTurnTime / (walking ? .29f : .35f);
+            float pivotAngle = Mathf.DeltaAngle(desktopTurnFrom, desktopTurnTo);
+            for (int i = 0; i < desktopLegs.Length; i++)
+            {
+                var leg = desktopLegs[i];
+                float lateral = i == 0 ? -1 : 1;
+                float phase = Mathf.Repeat(desktopGait + .5f * i, 1);
+                var step = DesktopFootStep(phase);
+                var ankleRest = home + body.rotation * Vector3.Scale(leg.RestFoot, body.lossyScale);
+                float push = Smooth((phase - .43f) / .17f) * (1 - Smooth((phase - .6f) / .23f));
+                float heel = 1 - Smooth(phase / .12f);
+                float heelHeight = legLength * (.029f * push + .018f * heel);
+                var ankleGoal = ankleRest + strideBlend * (halfStride * step.x * forward +
+                    (legLength * .084f * step.y + heelHeight) * Vector3.up);
+                if (turnAge < 1 && Mathf.Abs(pivotAngle) > 7)
+                {
+                    bool leadFoot = (pivotAngle < 0) == (i == 0);
+                    float stepProgress = leadFoot ? Mathf.Clamp01(turnAge / .64f) : Mathf.Clamp01((turnAge - .36f) / .64f);
+                    float feetYaw = Mathf.LerpAngle(desktopTurnFrom, desktopTurnTo, Smooth(stepProgress));
+                    Vector3 footRest = home + Quaternion.AngleAxis(feetYaw, Vector3.up) * homeRotation * Vector3.Scale(leg.RestFoot, body.lossyScale);
+                    float pivot = Mathf.Sin(Mathf.PI * stepProgress) * legLength * .032f * (1 - seat);
+                    ankleGoal += (footRest - ankleRest) * (1 - seat) + Vector3.up * pivot;
+                }
+                var seatedAnkle = leg.Thigh.position + leg.UpperLength * (forward * .94f + across * lateral * .1f)
+                    + leg.LowerLength * (Vector3.down * .92f + forward * (.15f + .07f * Mathf.Sin(Time.unscaledTime * 2 + i)));
+                if (nap > 0)
+                    ankleGoal = Vector3.Lerp(ankleGoal, ankleRest + legLength * (.27f * forward + lateral * .07f * across), nap);
+                ankleGoal = Vector3.Lerp(ankleGoal, seatedAnkle, seat);
+                if (airborne) ankleGoal += legLength * (.12f * Vector3.up + lateral * .08f * across);
+                Quaternion footRotation = leg.Foot.rotation;
+                if (desktopWalk > 0 || turnAge < 1 || seat > 0 || airborne || nap > 0 || restPose > 0 || sway != 0)
+                {
+                    SolveDesktopLeg(leg, ankleGoal, forward);
+                    var rolled = Quaternion.AngleAxis((22f * push - 13f * heel) * strideBlend * (1 - seat), across) * footRotation;
+                    leg.Foot.rotation = Quaternion.Slerp(rolled, leg.Foot.rotation, seat * .65f + (airborne ? .45f : 0));
+                }
+                var sole = leg.Foot.position - Vector3.up * Mathf.Max(0, ankleRest.y - ground.y - (home.y - body.position.y) +
+                    heelHeight * strideBlend * (1 - seat));
+                // Use the lowest planted sole; projection alone varies with distance from the camera.
+                if (sole.y < groundY)
+                {
+                    groundY = sole.y;
+                    groundViewport = camera.WorldToViewportPoint(sole).y;
+                }
+            }
+            if (nap > 0 && seat < .99f)
+            {
+                // Roll into a side nap around the torso. Use the body contact for the window anchor.
+                var support = body.position + Vector3.up * desktopHumanHeight * .49f;
+                var roll = Quaternion.AngleAxis(87f * nap * (1 - seat), forward);
+                body.SetPositionAndRotation(support + roll * (body.position - support), roll * body.rotation);
+                float napGround = camera.WorldToViewportPoint(support - Vector3.up * desktopHumanHeight * .13f).y;
+                groundViewport = Mathf.Lerp(groundViewport, napGround, nap * (1 - seat));
+            }
+            var hips = (desktopLegs[0].Thigh.position + desktopLegs[1].Thigh.position) * .5f;
+            float seatAnchor = camera.WorldToViewportPoint(hips).y;
+            return Mathf.Clamp(Mathf.Lerp(groundViewport, seatAnchor, seat), .02f, .7f);
+        }
+
+        private static void SolveDesktopLeg(DesktopLeg leg, Vector3 ankle, Vector3 forward)
+        {
+            SolveDesktopChain(leg.Thigh, leg.Knee, leg.Foot, leg.UpperLength, leg.LowerLength, ankle, forward, 1);
+        }
+
+        private static void SolveDesktopChain(Transform upper, Transform lower, Transform end,
+            float upperLength, float lowerLength, Vector3 target, Vector3 bendDirection, float weight)
+        {
+            var origin = upper.position;
+            var delta = target - origin;
+            if (delta.sqrMagnitude < .000001f || upperLength < .001f || lowerLength < .001f) return;
+            var axis = delta.normalized;
+            var bend = Vector3.ProjectOnPlane(bendDirection, axis).normalized;
+            float distance = Mathf.Clamp(delta.magnitude,
+                Mathf.Abs(upperLength - lowerLength) + .0001f, upperLength + lowerLength - .0001f);
+            float along = (upperLength * upperLength + distance * distance - lowerLength * lowerLength) / (2 * distance);
+            float depth = Mathf.Sqrt(Mathf.Max(0, upperLength * upperLength - along * along));
+            var joint = origin + axis * along + bend * depth;
+            AimDesktopBone(upper, lower, joint - origin, weight);
+            AimDesktopBone(lower, end, origin + axis * distance - lower.position, weight);
+        }
+
+        private static void AimDesktopBone(Transform bone, Transform end, Vector3 direction, float blend)
+        {
+            if (direction.sqrMagnitude < .000001f) return;
+            bone.rotation = Quaternion.Slerp(bone.rotation,
+                Quaternion.FromToRotation(end.position - bone.position, direction) * bone.rotation, blend);
+        }
+
+        private void PoseDesktopArm(string side, Vector3 offset, float blend)
+        {
+            if (bones.TryGetValue(side + "Arm", out var arm) && bones.TryGetValue(side + "Elbow", out var elbow))
+                AimDesktopBone(arm, elbow, Vector3.down + offset, blend);
+        }
+
+        internal void DesktopReact(bool head)
+        {
+            if (!desktopPose) return;
+            bool waking = desktopIdle.Activity == SakuraDesktopActivity.Nap;
+            desktopIdle.Wake();
+            if (waking) return;
+            desktopHeadPat = head;
+            desktopReactionTime = 1.15f;
+        }
+
+        internal void WaveOutside()
+        {
+            if (!desktopPose || desktopWaveTime > 0) return;
+            desktopIdle.Wake();
+            desktopWaveTime = 1.8f;
+        }
+
+        internal void ChooseDesktopActivity(SakuraDesktopActivity choice)
+        {
+            if (!desktopPose) return;
+            if (choice == SakuraDesktopActivity.None) desktopIdle.Wake();
+            else desktopIdle.Start(choice);
+        }
+
+        internal void WakeDesktopNap()
+        {
+            if (desktopIdle.Activity == SakuraDesktopActivity.Nap) desktopIdle.Wake();
+        }
+
+        private void UpdateDesktopReactions(Vector3 forward, Vector3 across, float dt)
+        {
+            if (desktopWaveTime > 0)
+            {
+                desktopWaveTime = Mathf.Max(0, desktopWaveTime - dt);
+                float amount = Mathf.Sin(Mathf.PI * desktopWaveTime / 1.8f);
+                StretchDesktopArm("right", forward * 1.9f, across, amount);
+                if (bones.TryGetValue("rightElbow", out var elbow) && bones.TryGetValue("rightWrist", out var wrist))
+                    AimDesktopBone(elbow, wrist, Vector3.up + across * Mathf.Sin(desktopWaveTime * 19f) * .65f, amount);
+                Rotate("head", -.08f * amount, 0, .14f * amount);
+                return;
+            }
+            if (desktopReactionTime <= 0) return;
+            desktopReactionTime = Mathf.Max(0, desktopReactionTime - dt);
+            float reaction = Mathf.Sin(Mathf.PI * desktopReactionTime / 1.15f);
+            Rotate("head", -.16f * reaction, 0, .17f * reaction * (desktopHeadPat ? 1 : -1));
+            if (!desktopHeadPat) PoseDesktopArm("right", forward * .55f + across * .6f, reaction * .65f);
+        }
+
+        private void TiltDesktopBone(string key, Vector3 axis, float degrees)
+        {
+            if (bones.TryGetValue(key, out var bone))
+                bone.rotation = Quaternion.AngleAxis(degrees, axis) * bone.rotation;
+        }
+
+        private void ReachDesktop(string side, Vector3 point, Vector3 bend, float weight)
+        {
+            if (!bones.TryGetValue(side + "Arm", out var arm) || !bones.TryGetValue(side + "Elbow", out var elbow) ||
+                !bones.TryGetValue(side + "Wrist", out var wrist)) return;
+            SolveDesktopChain(arm, elbow, wrist, Vector3.Distance(arm.position, elbow.position),
+                Vector3.Distance(elbow.position, wrist.position), point, bend, weight);
+        }
+
+        private void PoseDesktopIdle(SakuraDesktopActivity activity, float weight, Vector3 forward, Vector3 across, bool breathe)
+        {
+            float time = desktopIdle.PoseTime;
+            if (breathe || weight > 0) Rotate("chest", Mathf.Sin(Time.unscaledTime * 2f) * .022f);
+            if (weight <= .32f || (activity != SakuraDesktopActivity.Read && activity != SakuraDesktopActivity.Sip &&
+                activity != SakuraDesktopActivity.Phone))
+                desktopProps?.Hide();
+            if (weight <= 0) return;
+            switch (activity)
+            {
+                case SakuraDesktopActivity.Look:
+                    TiltDesktopBone("head", Vector3.up, 26f * Mathf.Sin(time * 2.5f) * weight);
+                    TiltDesktopBone("head", across, 8f * Mathf.Cos(time * 2f) * weight);
+                    break;
+                case SakuraDesktopActivity.Stretch:
+                    float lift = weight * Mathf.SmoothStep(.6f, 1, Mathf.Sin(Mathf.PI * Mathf.Clamp01(time / 4)));
+                    StretchDesktopArm("left", forward, -across, lift);
+                    StretchDesktopArm("right", forward, across, lift);
+                    TiltDesktopBone("head", across, -12 * lift);
+                    break;
+                case SakuraDesktopActivity.Read:
+                    PoseReading(forward, across, time, weight);
+                    break;
+                case SakuraDesktopActivity.Nap:
+                    PoseNap(forward, across, time, weight);
+                    break;
+                case SakuraDesktopActivity.Sip:
+                    PoseSip(forward, across, time, weight);
+                    break;
+                case SakuraDesktopActivity.Phone:
+                    PosePhone(forward, across, time, weight);
+                    break;
+                case SakuraDesktopActivity.Sway:
+                    float sway = Mathf.Sin(time * 5) * weight;
+                    TiltDesktopBone("chest", forward, sway * 9);
+                    TiltDesktopBone("head", forward, -sway * 8);
+                    PoseDesktopArm("left", forward * .5f - across * .8f, (1 + sway) * weight * .4f);
+                    PoseDesktopArm("right", forward * .5f + across * .8f, (1 - sway) * weight * .4f);
+                    break;
+                case SakuraDesktopActivity.Rest:
+                    TiltDesktopBone("torso", across, 12 * weight);
+                    TiltDesktopBone("head", forward, 10 * weight);
+                    PoseDesktopArm("left", forward * .4f, weight * .55f);
+                    PoseDesktopArm("right", forward * .4f, weight * .55f);
+                    break;
+            }
+        }
+
+        private Vector3 DesktopChest()
+        {
+            if (bones.TryGetValue("leftArm", out var left) && bones.TryGetValue("rightArm", out var right))
+                return (left.position + right.position) * .5f;
+            return avatar.transform.position + Vector3.up * desktopHumanHeight * .78f;
+        }
+
+        private void PoseReading(Vector3 forward, Vector3 across, float time, float weight)
+        {
+            float pageTurn = Mathf.Clamp01((Mathf.Repeat(time, 4.6f) - 3.48f) / .77f);
+            float turnReach = Mathf.Sin(Mathf.PI * pageTurn);
+            TiltDesktopBone("head", across, (26 + Mathf.Sin(time * 2) * 3) * weight);
+            TiltDesktopBone("head", Vector3.up, Mathf.Sin(time * 2.3f) * 7 * weight);
+            float raising = Smooth(time / .77f);
+            var center = DesktopChest() + desktopHumanHeight * (forward * Mathf.Lerp(.17f, .225f, raising) -
+                Vector3.up * Mathf.Lerp(.3f, .165f, raising));
+            Vector3 open = (Vector3.up + forward * Mathf.Lerp(.30f, .85f, raising)).normalized;
+            Quaternion rotation = Quaternion.LookRotation(Vector3.ProjectOnPlane(forward, open), open);
+            var readingWidth = desktopHumanHeight * .108f * across;
+            var grip = center - desktopHumanHeight * (Vector3.up * .015f + forward * .037f);
+            ReachDesktop("left", grip - readingWidth, Vector3.down - across, weight);
+            ReachDesktop("right", grip + readingWidth * (1 - turnReach * 1.05f)
+                + open * (desktopHumanHeight * turnReach * .062f), Vector3.down + across, weight);
+            if (weight > .32f)
+            {
+                desktopProps ??= new SakuraDesktopProps();
+                desktopProps.SetBook(center, rotation, desktopHumanHeight, pageTurn);
+            }
+        }
+
+        private void PoseNap(Vector3 forward, Vector3 across, float time, float weight)
+        {
+            float breathing = Mathf.Sin(time * Mathf.PI * 2 / 7.65f);
+            float nod = breathing * 1.6f;
+            float settle = Smooth(time / 1.1f);
+            TiltDesktopBone("torso", across, (14 + 14 * settle) * weight);
+            TiltDesktopBone("chest", across, (6 + breathing * 2.75f) * weight);
+            TiltDesktopBone("head", across, Mathf.Lerp(-11, 34 + nod, settle) * weight);
+            TiltDesktopBone("head", forward, (17 * settle) * weight);
+            var lap = DesktopChest() + desktopHumanHeight * (forward * .21f - Vector3.up * .235f);
+            ReachDesktop("left", lap - across * desktopHumanHeight * .044f, Vector3.down - across, weight);
+            var rightHand = lap + across * desktopHumanHeight * .042f;
+            if (time < 1.2f && bones.TryGetValue("head", out var head))
+            {
+                float yawn = Mathf.Sin(Mathf.PI * time / 1.2f);
+                rightHand = Vector3.Lerp(rightHand, head.position + desktopHumanHeight *
+                    (forward * .11f - Vector3.up * .055f + across * .026f), yawn);
+            }
+            ReachDesktop("right", rightHand, Vector3.down + across, weight);
+        }
+
+        private void PosePhone(Vector3 forward, Vector3 across, float time, float weight)
+        {
+            float scrollTime = Mathf.Repeat(time, 1.15f) / 1.15f;
+            float scroll = Mathf.Sin(Mathf.PI * scrollTime);
+            TiltDesktopBone("head", across, 23 * weight);
+            TiltDesktopBone("head", Vector3.up, -9 * weight);
+            var screen = DesktopChest() + desktopHumanHeight * (forward * .205f - across * .07f - Vector3.up * .13f);
+            var rotation = Quaternion.LookRotation((-forward * .70f + Vector3.up).normalized, Vector3.up);
+            ReachDesktop("left", screen + desktopHumanHeight * (-across * .033f - Vector3.up * .039f), Vector3.down - across, weight);
+            ReachDesktop("right", screen + desktopHumanHeight * (across * .068f + Vector3.up * (.052f - scroll * .036f)),
+                Vector3.down + across, weight);
+            if (weight > .32f)
+            {
+                desktopProps ??= new SakuraDesktopProps();
+                desktopProps.SetPhone(screen, rotation, desktopHumanHeight);
+            }
+        }
+
+        private void PoseSip(Vector3 forward, Vector3 across, float time, float weight)
+        {
+            float lift = Smooth((time - .65f) / 1.15f) * Smooth((4.6f - time) / .95f);
+            if (!bones.TryGetValue("head", out var head)) return;
+            var basePosition = DesktopChest() + desktopHumanHeight * (forward * .17f + across * .14f - Vector3.up * .20f);
+            var mouth = head.position + desktopHumanHeight * (forward * .144f - Vector3.up * .049f + across * .016f);
+            var center = Vector3.Lerp(basePosition, mouth, lift);
+            var tilt = Quaternion.AngleAxis(-(20 + Mathf.Sin(time * 7) * 3) * lift, across);
+            var rotation = tilt * Quaternion.LookRotation(forward);
+            ReachDesktop("right", center + desktopHumanHeight * (across * .054f - Vector3.up * .017f),
+                Vector3.down + across, weight);
+            TiltDesktopBone("head", across, -10 * lift * weight);
+            if (weight > .32f)
+            {
+                desktopProps ??= new SakuraDesktopProps();
+                desktopProps.SetCup(center, rotation, desktopHumanHeight);
+            }
+        }
+
+        private void StretchDesktopArm(string side, Vector3 forward, Vector3 outward, float amount)
+        {
+            if (bones.TryGetValue(side + "Arm", out var arm) && bones.TryGetValue(side + "Elbow", out var elbow))
+                AimDesktopBone(arm, elbow, outward * .75f + Vector3.up + forward * .25f, amount);
+        }
+
+        internal void EndDesktopPose()
+        {
+            if (desktopPose) Stop();
+        }
+
         public void ReactToTouch(bool head)
         {
+            if (desktopPose) { DesktopReact(head); return; }
             if (Active || TrackingOwnsMotion || !Bind() || !bones.ContainsKey("head")) return;
             Begin(head ? "touch_headpat" : "touch_poke");
             duration = 0;
@@ -140,7 +625,7 @@ namespace Sakura.Unity
         }
         public bool Act(string next)
         {
-            if (!RoomActions.Contains(next) || !RoomEnabled || TrackingOwnsMotion || avatar == null || avatar != Viewport.AvatarRoot || Sleeping && next != "home") return false;
+            if (desktopPose || !RoomActions.Contains(next) || !RoomEnabled || TrackingOwnsMotion || avatar == null || avatar != Viewport.AvatarRoot || Sleeping && next != "home") return false;
             if (ImportedRoom && (roomItem?.root == null || !Stage.Settings.enabled)) return false;
             if (new[] { "home", "desk", "mirror", "bed", "sit", "walk", "roam" }.Contains(next) && (!bones.ContainsKey("leftThigh") || !bones.ContainsKey("rightThigh") || !bones.ContainsKey("leftKnee") || !bones.ContainsKey("rightKnee"))) return false;
             bool rising = Sleeping;
@@ -184,7 +669,7 @@ namespace Sakura.Unity
         {
             if (avatar != null && (Viewport == null || avatar != Viewport.AvatarRoot || TrackingOwnsMotion)) { DisableRoom(); avatar = null; return; }
             if (RoomEnabled && ImportedRoom && (roomItem?.root == null || !Stage.Settings.enabled)) { DisableRoom(); return; }
-            if (action == null || avatar == null) return;
+            if (action == null || avatar == null || desktopPose) return;
             elapsed += Mathf.Clamp(delta, 0, .05f);
             if (riseTime > 0)
             {

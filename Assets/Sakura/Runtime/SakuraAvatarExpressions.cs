@@ -414,10 +414,10 @@ namespace Sakura.Unity
             RestoreParameters();
             bool automatic = reaction != null && reactionUntil > Time.unscaledTime && !entries.Any(entry => entry.Active || entry.PreviewUntil > Time.unscaledTime);
             reactionWeight = Mathf.Lerp(reactionWeight, automatic ? .65f : 0, 1 - Mathf.Exp(-Mathf.Min(Time.unscaledDeltaTime, .1f) / .28f));
-            if (Application.isFocused && !SuspendHotkeys && !EditingText())
+            if (Application.isFocused && !SuspendHotkeys)
             {
                 string hotkey = PressedHotkey();
-                if (hotkey != null) try { TriggerHotkey(hotkey); } catch (Exception error) { Debug.LogWarning("Shortcut could not run. " + error.Message); }
+                if (hotkey != null && !EditingText()) try { TriggerHotkey(hotkey); } catch (Exception error) { Debug.LogWarning("Shortcut could not run. " + error.Message); }
             }
             if (vrm != null) ApplyNow();
         }

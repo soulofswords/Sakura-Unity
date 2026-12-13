@@ -18,11 +18,11 @@ namespace Sakura.Unity
         private readonly SakuraBackend backend;
         private readonly Label status;
         private readonly ScrollView lines, windows;
-        private readonly Button pick, start;
+        private readonly Button pick, start, ai;
         private IVisualElementScheduledItem poll;
-        private bool live, targetPicked, startAfterPick, polling;
+        private bool live, targetPicked, startAfterPick, polling, starting, closed;
 
-        public SakuraReaderPanel(SakuraBackend backend, VisualElement parent)
+        public SakuraReaderPanel(SakuraBackend backend, VisualElement parent, Action openAiSettings = null)
         {
             this.backend = backend;
             var card = new VisualElement { name = CardName };
@@ -56,11 +56,28 @@ namespace Sakura.Unity
             status = new Label("No reader window picked.");
             status.style.whiteSpace = WhiteSpace.Normal;
             card.Add(status);
+            if (openAiSettings != null)
+            {
+                ai = new Button(openAiSettings) { text = "Open AI settings" };
+                ai.style.display = DisplayStyle.None;
+                card.Add(ai);
+            }
 
             lines = new ScrollView();
+            card.RegisterCallback<DetachFromPanelEvent>(_ =>
+            {
+                closed = true;
+                if (live || starting) StopReader();
+            });
             lines.AddToClassList("panel-scroll");
             lines.style.maxHeight = 280;
             card.Add(lines);
+        }
+
+        internal void ChooseAndStart()
+        {
+            startAfterPick = true;
+            ShowWindows();
         }
 
         /// <summary>The open windows, the way a share picker lists them.</summary>
@@ -71,6 +88,7 @@ namespace Sakura.Unity
             status.text = "Looking for windows…";
             backend.Api(WindowsEndpoint, new JObject().ToString(), (json, error) =>
             {
+                if (closed) return;
                 if (!string.IsNullOrEmpty(error))
                 {
                     status.text = "Could not list windows: " + error;
@@ -106,6 +124,7 @@ namespace Sakura.Unity
             status.text = "Reading \"" + title + "\"…";
             backend.Api(TargetEndpoint, new JObject { ["handle"] = handle }.ToString(), (json, error) =>
             {
+                if (closed) return;
                 if (!string.IsNullOrEmpty(error))
                 {
                     startAfterPick = false;
@@ -130,29 +149,44 @@ namespace Sakura.Unity
         /// <summary>One press: choose the window if none is chosen, then go live.</summary>
         private void StartLive()
         {
-            if (live) return;
+            if (live || starting || closed) return;
             if (!targetPicked) { startAfterPick = true; ShowWindows(); return; }
-            status.text = "Starting live translation…";
-            backend.Api(StartEndpoint, new JObject().ToString(), (json, error) =>
+            starting = true;
+            status.text = "Checking the vision model…";
+            if (ai != null) ai.style.display = DisplayStyle.None;
+            backend.Api("/api/unity/start-services", "{}", (_, serviceError) =>
             {
-                if (!string.IsNullOrEmpty(error))
+                if (!starting || closed) return;
+                if (serviceError != null)
                 {
-                    status.text = "Live translation could not start: " + error;
+                    starting = false;
+                    status.text = serviceError;
                     return;
                 }
-                var reply = Parse(json);
-                var problem = reply["error"]?.ToString();
-                if (!string.IsNullOrEmpty(problem))
-                {
-                    status.text = problem;
-                    return;
-                }
-                live = true;
-                start.text = "Live";
-                status.text = "Live. Turn the page and the English appears on it.";
-                if (poll == null) poll = status.schedule.Execute(PollStatus).Every(700);
-                poll.Resume();
+                backend.Api(StartEndpoint, new JObject().ToString(), OnStarted);
             });
+        }
+
+        private void OnStarted(string json, string error)
+        {
+            if (!starting)
+            {
+                backend.Api(StopEndpoint, new JObject().ToString(), null);
+                return;
+            }
+            starting = false;
+            var problem = error ?? Parse(json)["error"]?.ToString();
+            if (!string.IsNullOrEmpty(problem))
+            {
+                status.text = problem;
+                if (ai != null) ai.style.display = DisplayStyle.Flex;
+                return;
+            }
+            live = true;
+            start.text = "Live";
+            status.text = "Live. Scroll or turn the page to refresh the English overlay.";
+            if (poll == null) poll = status.schedule.Execute(PollStatus).Every(700);
+            poll.Resume();
         }
 
         private void PollStatus()
@@ -177,7 +211,8 @@ namespace Sakura.Unity
                 int count = reply["lines"]?.Value<int>() ?? 0;
                 int frames = reply["updates"]?.Value<int>() ?? 0;
                 string title = reply["title"]?.ToString() ?? "";
-                string note = reply["note"]?.ToString() ?? "";
+                string note = reply["error"]?.ToString();
+                if (string.IsNullOrEmpty(note)) note = reply["note"]?.ToString() ?? "";
                 status.text = count + " lines on screen · " + frames + (frames == 1 ? " frame read" : " frames read") +
                               (note.Length == 0 ? "" : "\n" + note);
                 var preview = reply["preview"] as JArray;
@@ -199,6 +234,7 @@ namespace Sakura.Unity
         private void StopReader()
         {
             startAfterPick = false;
+            starting = false;
             targetPicked = false;
             live = false;
             start.text = "Start live translation";
