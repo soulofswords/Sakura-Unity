@@ -99,7 +99,7 @@ namespace Sakura.Unity
 
         public static string CloudPackageHttpError(long status)
         {
-            if (status == 401 || status == 403) return "Sign in to the Sakura cloud library again.";
+            if (status == 401 || status == 403) return "The cloud library refused the download. Refresh the library and try again.";
             if (status == 404) return "This package could not be found. Reopen the library to refresh the catalogue.";
             if (status == 429) return "The cloud library is busy. Wait a moment and try again.";
             if (status >= 500) return "The Sakura cloud library is temporarily unavailable. Try again shortly.";

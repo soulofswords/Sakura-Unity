@@ -50,7 +50,7 @@ namespace Sakura.Unity
         public static IReadOnlyList<GuideStep> StepsFor(string mode)
         {
             if (mode != "Companion" && mode != "VTuber") return Array.Empty<GuideStep>();
-            var character = new GuideStep("character", "Choose a character", "Select a character in Models. Use Upload VRM, Upload PMX, or Upload Live2D to add your own. Cloud import is available if you want to sign in.", "Character");
+            var character = new GuideStep("character", "Choose a character", "Select a character in Models. Use Upload VRM, Upload PMX, or Upload Live2D to add your own. Choose Cloud import to browse published characters.", "Character");
             if (mode == "Companion") return new[]
             {
                 new GuideStep("companion", "Set up Sakura Companion", "Choose a character, connect an AI provider, and try your first chat. You can reopen this guide from Help."),

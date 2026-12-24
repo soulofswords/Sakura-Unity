@@ -135,6 +135,7 @@ namespace Sakura.Unity
         [DllImport("user32.dll")] private static extern IntPtr GetActiveWindow();
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
+        [DllImport("user32.dll")] private static extern bool FlashWindow(IntPtr window, bool invert);
         [DllImport("user32.dll",EntryPoint="GetWindowLongPtrW")] private static extern IntPtr GetStyle(IntPtr window,int index);
         [DllImport("user32.dll",EntryPoint="SetWindowLongPtrW")] private static extern IntPtr SetStyle(IntPtr window,int index,IntPtr value);
         [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window,IntPtr after,int x,int y,int width,int height,uint flags);
@@ -177,25 +178,39 @@ namespace Sakura.Unity
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
             for(int attempt = 0; attempt < 60 && handle == IntPtr.Zero; attempt++) { handle = FindPlayerWindow(); yield return null; }
             if(handle != IntPtr.Zero)
-            {
-                ApplyBorderless();
-                RestoreWorkspacePlacement();
-                if (WorkspacePinned) SetTopmost(true);
-                RefreshTransparency();
-                if (startupChooser) SetStartupChooser(true);
-            }
+                RestoreAndActivateWindow();
 #else
             yield break;
 #endif
         }
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+        IntPtr restoredHandle;
+        void RestoreAndActivateWindow()
+        {
+            if (quitting || restoredHandle == handle || !IsPlayerWindow(handle)) return;
+            restoredHandle = handle;
+            ApplyBorderless();
+            RestoreWorkspacePlacement();
+            ShowWindow(handle, 9);
+            // Respect Windows foreground restrictions. Signal the taskbar if the user is in another app.
+            if (GetForegroundWindow() != handle && !SetForegroundWindow(handle))
+                FlashWindow(handle, true);
+            if (WorkspacePinned) SetTopmost(true);
+            RefreshTransparency();
+            if (startupChooser) SetStartupChooser(true);
+        }
+
         // Unity can replace its splash window with the player window after the
         // first frames, and maximizing can restore the native caption. Keep the
         // native frame removed so the in-app header is the only title bar.
         void MaintainWindowFrame()
         {
             if (quitting) return;
-            if (handle == IntPtr.Zero || !IsPlayerWindow(handle)) handle = FindPlayerWindow();
+            if (handle == IntPtr.Zero || !IsPlayerWindow(handle))
+            {
+                handle = FindPlayerWindow();
+                if (handle != IntPtr.Zero) RestoreAndActivateWindow();
+            }
             if (handle == IntPtr.Zero) return;
             long style = GetStyle(handle, -16).ToInt64();
             if (handle != styledHandle || (style & 0x00C00000L) != 0) ApplyBorderless();

@@ -19,76 +19,52 @@ namespace Sakura.Unity
         private const string AccountUrl = "https://gclwwyznseuuixnbwpyz.supabase.co";
         private const string PublishableKey = "sb_publishable_S4wqaSxO-gfy44bKHNeLXw_v-A1ET-i";
         private const string LibraryUrl = AccountUrl + "/functions/v1/sakura-library";
-        private string libraryToken;
+
 
         private void ShowCloudLibrary()
         {
             if (busy) return;
             settings.Clear();
             settings.Add(new Button(ShowSettings) { text = "Back to settings" });
-            settingsStatus = new Label("Sign in with your Sakura account.") { enableRichText = false, style = { whiteSpace = WhiteSpace.Normal } };
+            settingsStatus = new Label("Opening the cloud library…") { enableRichText = false, style = { whiteSpace = WhiteSpace.Normal } };
             settings.Add(settingsStatus);
-            var email = new TextField("Email");
-            var password = new TextField("Password") { isPasswordField = true };
-            settings.Add(email);
-            settings.Add(password);
-            var panel = settings;
-            settings.Add(new Button(() =>
-            {
-                if (busy) return;
-                if (string.IsNullOrWhiteSpace(email.value) || string.IsNullOrEmpty(password.value))
-                { SetStatus("Enter your Sakura account email and password."); return; }
-                StartCoroutine(LoadCloudLibrary(panel, email.value.Trim(), password.value));
-                password.value = "";
-            }) { text = "Sign in" });
-            if (!string.IsNullOrEmpty(libraryToken))
-                settings.Add(new Button(() => StartCoroutine(LoadCloudLibrary(panel, null, null))) { text = "Browse models" });
+            settings.Add(new Button(ShowCloudLibrary) { text = "Refresh library" });
+
+            StartCoroutine(LoadCloudLibrary(settings));
         }
 
-        private static UnityWebRequest LibraryRequest(string endpoint, JObject body = null, string token = null)
+        private static UnityWebRequest LibraryRequest(string endpoint)
         {
-            var web = new UnityWebRequest(endpoint, body == null ? "GET" : "POST");
-            web.downloadHandler = new DownloadHandlerBuffer();
+            var web = UnityWebRequest.Get(endpoint);
             web.redirectLimit = 0;
             web.timeout = 30;
             web.SetRequestHeader("apikey", PublishableKey);
-            if (token != null) web.SetRequestHeader("Authorization", "Bearer " + token);
-            if (body != null)
-            {
-                web.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(body.ToString(Newtonsoft.Json.Formatting.None)));
-                web.SetRequestHeader("Content-Type", "application/json");
-            }
             return web;
         }
 
-        private IEnumerator LoadCloudLibrary(VisualElement panel, string email, string password)
+        private IEnumerator LoadCloudLibrary(VisualElement panel)
         {
             if (busy) yield break;
             busy = true;
             SetStatus("Opening the Sakura library…");
             try
             {
-                if (email != null)
-                {
-                    var body = new JObject { ["email"] = email, ["password"] = password };
-                    using var login = LibraryRequest(AccountUrl + "/auth/v1/token?grant_type=password", body);
-                    request = login;
-                    yield return login.SendWebRequest();
-                    libraryToken = login.result == UnityWebRequest.Result.Success ? (string)ReadObject(login)["access_token"] : null;
-                    if (string.IsNullOrEmpty(libraryToken))
-                    { SetStatus("Could not sign in. Check your network, email confirmation and account details."); yield break; }
-                }
-                using var catalogue = LibraryRequest(LibraryUrl + "/v1/models", token: libraryToken);
+                using var catalogue = LibraryRequest(LibraryUrl + "/v1/models");
                 request = catalogue;
                 yield return catalogue.SendWebRequest();
+                if (settings != panel) yield break;
+                if (catalogue.responseCode == 401 || catalogue.responseCode == 403)
+                {
+                    SetStatus("Guest access is not yet enabled on the library server.");
+                    yield break;
+                }
                 if (catalogue.result != UnityWebRequest.Result.Success)
-                { SetStatus("Could not load the Sakura library. Check your connection or sign in again."); yield break; }
+                { SetStatus("Could not load the Sakura library. Check your connection and retry."); yield break; }
                 var models = ReadObject(catalogue)["models"] as JArray;
                 if (models == null || models.Count > 2000) { SetStatus("The library returned an invalid catalogue."); yield break; }
                 if (settings != panel) yield break;
                 panel.Clear();
                 panel.Add(new Button(ShowSettings) { text = "Back to settings" });
-                panel.Add(new Button(() => { if (busy) return; libraryToken = null; ShowCloudLibrary(); }) { text = "Sign out" });
                 settingsStatus = new Label { enableRichText = false, style = { whiteSpace = WhiteSpace.Normal } }; panel.Add(settingsStatus);
                 var search = new TextField("Search models");
                 panel.Add(search);
@@ -134,7 +110,7 @@ namespace Sakura.Unity
             busy = true;
             try
             {
-                using var download = LibraryRequest(LibraryUrl + "/v1/models/" + id + "/package", token: libraryToken);
+                using var download = LibraryRequest(LibraryUrl + "/v1/models/" + id + "/package");
                 yield return DownloadCharacter(download, bytes, digest, name, new ImportResult(), fromCloud: true);
             }
             finally { request = null; busy = false; }

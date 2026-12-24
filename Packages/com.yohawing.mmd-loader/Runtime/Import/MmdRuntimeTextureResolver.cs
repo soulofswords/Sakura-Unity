@@ -460,7 +460,11 @@ namespace Mmd.UnityIntegration
                 return MmdTgaDecoder.Decode(bytes, textureName);
             }
 
-            if (string.Equals(extension, ".png", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(extension, ".png", StringComparison.OrdinalIgnoreCase) ||
+                ((string.Equals(extension, ".spa", StringComparison.OrdinalIgnoreCase) ||
+                  string.Equals(extension, ".sph", StringComparison.OrdinalIgnoreCase)) &&
+                 bytes.Length >= 8 && bytes[0] == 137 && bytes[1] == 80 && bytes[2] == 78 && bytes[3] == 71 &&
+                 bytes[4] == 13 && bytes[5] == 10 && bytes[6] == 26 && bytes[7] == 10))
             {
                 return MmdPngDecoder.Decode(bytes, textureName);
             }

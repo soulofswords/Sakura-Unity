@@ -54,7 +54,7 @@ Name: "{app}\Sakura\models\live2d"
 Name: "desktopicon"; Description: "Create a desktop shortcut"
 
 [Icons]
-Name: "{autoprograms}\{#Product}"; Filename: "{app}\{#Executable}"; WorkingDir: "{app}"
+Name: "{userprograms}\{#Product}"; Filename: "{app}\{#Executable}"; WorkingDir: "{app}"; IconFilename: "{app}\{#Executable}"; Comment: "Open {#Product}"
 Name: "{userdesktop}\{#Product}"; Filename: "{app}\{#Executable}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]

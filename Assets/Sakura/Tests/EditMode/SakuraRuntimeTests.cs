@@ -1083,7 +1083,8 @@ namespace Sakura.Unity.Tests
         {
             string Error(long status) => SakuraMobileCore.CloudPackageHttpError(status);
             StringAssert.Contains("temporarily unavailable", Error(503));
-            StringAssert.Contains("Sign in", Error(401));
+            StringAssert.Contains("Refresh the library", Error(401));
+            StringAssert.DoesNotContain("Sign in", Error(401));
             StringAssert.Contains("could not be found", Error(404));
             Assert.IsNull(Error(200));
         }

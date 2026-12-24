@@ -219,7 +219,7 @@ namespace Sakura.Unity
             // mode, so it opens straight into the VTuber studio. Verification
             // builds skip both so automated checks still enter the Studio directly.
             string[] arguments = Environment.GetCommandLineArgs();
-            bool verification = arguments.Any(argument => argument == "--sakura-verify" || argument == "--sakura-verify-hold");
+            bool verification = arguments.Any(argument => argument == "--sakura-verify" || argument == "--sakura-verify-hold" || argument == "--sakura-verify-launch-focus");
             bool windowsStartup = arguments.Contains(SakuraWindow.WindowsStartupArgument);
             string resumeMode = ResumeMode(PlayerPrefs.GetString(LastWorkingMode, ""), windowsStartup);
             setupCompleted = resumeMode != null;
@@ -1932,23 +1932,26 @@ namespace Sakura.Unity
             var query = new TextField { value = search }; query.AddToClassList("search");
             query.tooltip = SakuraLocalization.L("studio.catalog.searchTooltip", "Search by model name or folder"); card.Add(query);
             query.textEdition.placeholder = SakuraLocalization.L("studio.catalog.searchPlaceholder", "Search your characters…");
-            var result = Element("search-results", card);
+            var result = new ScrollView(ScrollViewMode.Vertical); result.AddToClassList("search-results"); card.Add(result);
             Action populateSearch = () =>
             {
-                result.Clear();
+                result.contentContainer.Clear();
+                result.scrollOffset = Vector2.zero;
+                string term = (search ?? "").Trim();
+                result.style.display = term.Length == 0 ? DisplayStyle.None : DisplayStyle.Flex;
                 if (string.IsNullOrWhiteSpace(search)) return;
-                var entries = catalog.Where(item => item.format == format &&
-                    (item.name.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                     item.path.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0)).Take(150).ToArray();
+                var entries = catalog.Where(item =>
+                    (item.name.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     item.path.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0)).OrderByDescending(item => string.Equals(item.name, term, StringComparison.OrdinalIgnoreCase)).Take(150).ToArray();
                 for (int index = 0; index < entries.Length; index++)
                 {
                     var entry = entries[index];
                     var row = Element("model-row", result.contentContainer);
-                    var choose = Button(entry.name, () => _ = LoadCharacterWithComments(entry.path), row);
+                    var choose = Button(entry.format + " · " + entry.name, () => _ = LoadCharacterWithComments(entry.path), row);
                     Label(entry.path, "model-path", row);
                     if (thumbnailWorker != null && index < 30) thumbnailWorker.Bind(choose, entry.path);
                 }
-                if (entries.Length == 0) Label("No " + format + " " + SakuraLocalization.L("studio.catalog.noMatch", "models match this search."), "description", result.contentContainer);
+                if (entries.Length == 0) Label("No " + SakuraLocalization.L("studio.catalog.noMatch", "models match this search."), "description", result.contentContainer);
             };
             foreach (string type in new[] { "PMX", "VRM", "Live2D" })
             {

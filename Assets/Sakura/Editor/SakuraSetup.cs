@@ -82,10 +82,6 @@ namespace Sakura.Unity.Editor
             float titleHeight = root.Q<Label>(className: "card-title").layout.height;
             if (Math.Abs(titleHeight - 19.6f) > 2)
                 throw new InvalidOperationException("Card title differs from the current app. Native height " + titleHeight + ", reference 19.6px.");
-            if (SakuraCloudLibrary.ValidateAccount("bad", "", false) == null)
-                throw new InvalidOperationException("Invalid account input was accepted.");
-            if (SakuraCloudLibrary.ValidateAccount("owner@example.com", "long-password", false) != null)
-                throw new InvalidOperationException("Valid account input was rejected.");
             var studio = UnityEngine.Object.FindFirstObjectByType<SakuraStudio>();
             studio.SwitchMode("Companion");
             studio.ToggleChrome();

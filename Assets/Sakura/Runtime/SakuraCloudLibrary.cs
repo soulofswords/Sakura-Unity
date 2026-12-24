@@ -8,8 +8,6 @@ using UnityEngine.UIElements;
 
 namespace Sakura.Unity
 {
-    [Serializable] internal class AccountRequest { public string email; public string password; }
-    [Serializable] internal class DisconnectRequest { public bool disconnect = true; }
     [Serializable] public class CloudCharacter
     { public string id; public string name; public string format; public string asset_kind; public long bytes; public bool installed; public bool preview; }
     [Serializable] internal class CloudCatalog { public CloudCharacter[] models; }
@@ -22,15 +20,11 @@ namespace Sakura.Unity
         private readonly string format;
         private readonly Action<string> installed;
         private readonly Label status;
-        private readonly TextField email, password;
-        private readonly Foldout account;
         private readonly VisualElement browse, results, breadcrumb;
-        private readonly List<Button> accountButtons = new List<Button>();
         private CloudCharacter[] models = Array.Empty<CloudCharacter>();
         private string folder = "", query = "";
         private bool downloading;
         private bool alive = true;
-        private bool signedIn;
         private int catalogGeneration;
 
         public SakuraCloudLibrary(SakuraBackend backend, VisualElement host, string format, Action<string> installed = null)
@@ -38,88 +32,33 @@ namespace Sakura.Unity
             this.backend = backend; this.format = format.ToLowerInvariant(); this.installed = installed;
             root = new VisualElement(); root.AddToClassList("card"); root.AddToClassList("cloud-library"); host.Add(root);
             root.style.minWidth = 0; root.style.flexShrink = 1;
-            root.RegisterCallback<DetachFromPanelEvent>(args => { alive = false; catalogGeneration++; password.value = ""; });
+            root.RegisterCallback<DetachFromPanelEvent>(args => { alive = false; catalogGeneration++; });
             AddText("Cloud import " + format, "card-title", root);
             AddText("Downloaded models install into models/" + this.format + "/ and appear in their format selector. Your existing models are kept.", "description", root);
-            account = new Foldout { text = "Sign in or create a Sakura account", value = true }; account.AddToClassList("cloud-account"); root.Add(account);
-            AddText("Enter your email and choose a password to create your Sakura account. You will receive a verification email.", "description", account);
-            email = new TextField("Email"); email.name = "library-email"; account.Add(email);
-            password = new TextField("Password") { isPasswordField = true }; password.name = "library-password"; account.Add(password);
-            var reveal = new Toggle { text = "Show password" }; reveal.AddToClassList("cloud-toggle"); reveal.RegisterValueChangedCallback(args => password.isPasswordField = !args.newValue); account.Add(reveal);
-            var buttons = new VisualElement(); buttons.AddToClassList("row"); account.Add(buttons);
-            accountButtons.Add(AddButton("Sign in", () => Submit("signin"), buttons));
-            accountButtons.Add(AddButton("Create account", () => Submit("signup"), buttons));
-            accountButtons.Add(AddButton("Forgot password?", () => Submit("recover"), account));
-            AddButton("Sign out", SignOut, root);
-            status = AddText("Checking the saved Sakura account…", "description", root); status.name = "library-status";
+            status = AddText("Opening the cloud library…", "description", root); status.name = "library-status";
             browse = new VisualElement(); root.Add(browse); browse.style.display = DisplayStyle.None;
             var search = new TextField("Find a cloud character"); search.name = "cloud-search"; browse.Add(search);
             search.RegisterValueChangedCallback(args => { query = args.newValue; Render(); });
             AddButton("Refresh library", Refresh, browse);
             breadcrumb = new VisualElement(); breadcrumb.AddToClassList("row"); browse.Add(breadcrumb);
             results = new VisualElement(); results.AddToClassList("cloud-grid"); browse.Add(results);
-            int connectionGeneration = catalogGeneration;
-            backend.Api("/api/model-library/connection", null, (json, error) =>
-            {
-                if (!alive || connectionGeneration != catalogGeneration) return;
-                if (error != null) { status.text = error; return; }
-                var connection = JsonUtility.FromJson<ApiReply>(json);
-                if (connection.configured) { signedIn = true; account.value = false; Refresh(); }
-                else status.text = "Sign in to the Sakura library to browse characters.";
-            });
-        }
-
-        public static string ValidateAccount(string email, string password, bool recovery)
-        {
-            email = (email ?? "").Trim();
-            if (email.Length > 254 || !email.Contains("@") || email.StartsWith("@") || email.EndsWith("@"))
-                return "Enter a valid email address first.";
-            if (!recovery && (password == null || password.Length < 8 || password.Length > 256))
-                return "Enter a password of at least 8 characters first.";
-            return null;
-        }
-
-        private void Submit(string action)
-        {
-            string error = ValidateAccount(email.value, password.value, action == "recover");
-            if (error != null) { status.text = error; return; }
-            foreach (var button in accountButtons) button.SetEnabled(false);
-            status.text = action == "signup" ? "Creating your Sakura account…" : action == "recover" ? "Sending a reset email…" : "Signing into Sakura…";
-            string body = JsonUtility.ToJson(new AccountRequest { email = email.value.Trim(), password = action == "recover" ? "" : password.value });
-            backend.Api("/api/model-library/account/" + action, body, (json, failure) =>
-            {
-                password.value = "";
-                if (!alive) return;
-                foreach (var button in accountButtons) button.SetEnabled(true);
-                if (failure != null) { status.text = failure; return; }
-                var reply = JsonUtility.FromJson<ApiReply>(json);
-                if (action == "recover" || reply.confirmation_required) { status.text = reply.message ?? "Check your email to continue."; return; }
-                signedIn = true; account.value = false; Refresh();
-            });
-        }
-
-        private void SignOut()
-        {
-            if (downloading) { status.text = "Wait for the current download to finish before signing out."; return; }
-            backend.Api("/api/model-library/connection", JsonUtility.ToJson(new DisconnectRequest()), (json, error) =>
-            {
-                if (!alive) return;
-                if (error != null) { status.text = error; return; }
-                signedIn = false; catalogGeneration++; models = Array.Empty<CloudCharacter>(); results.Clear(); password.value = "";
-                account.value = true; browse.style.display = DisplayStyle.None;
-                status.text = "Signed out of the Sakura model library.";
-            });
+            browse.style.display = DisplayStyle.Flex;
+            Refresh();
         }
 
         private void Refresh()
         {
-            if (!alive || !signedIn) return;
+            if (!alive) return;
             int generation = ++catalogGeneration;
-            status.text = "Loading the protected model library…";
+            status.text = "Loading the cloud library…";
             backend.Api("/api/model-library/models", null, (json, error) =>
             {
-                if (!alive || !signedIn || generation != catalogGeneration) return;
-                if (error != null) { status.text = error; return; }
+                if (!alive || generation != catalogGeneration) return;
+                if (error != null)
+                {
+                    status.text = error;
+                    return;
+                }
                 models = (JsonUtility.FromJson<CloudCatalog>(json).models ?? Array.Empty<CloudCharacter>())
                     .Where(item => item.format == format && (item.asset_kind == "character" || string.IsNullOrEmpty(item.asset_kind))).ToArray();
                 browse.style.display = DisplayStyle.Flex; Render();
@@ -161,7 +100,7 @@ namespace Sakura.Unity
         private void AddCharacter(CloudCharacter character, string name)
         {
             var card = new VisualElement(); card.AddToClassList("cloud-character"); results.Add(card);
-            if (signedIn && character.preview) AddPreview(character, card);
+            if (character.preview) AddPreview(character, card);
             AddText(name, "card-title", card);
             AddText((character.bytes / 1048576f).ToString("0.0") + " MB", "description", card);
             var detail = AddText("", "description", card);
@@ -198,7 +137,7 @@ namespace Sakura.Unity
             });
             var visibility = card.schedule.Execute(() =>
             {
-                if (!attached || !alive || !signedIn) return;
+                if (!attached || !alive) return;
                 bool visible = PreviewVisible(card);
                 if (loading && !visible) { request?.Dispose(); request = null; loading = attempted = false; message.text = ""; return; }
                 if (attempted || !visible) return;
@@ -206,7 +145,7 @@ namespace Sakura.Unity
                 request = backend.LoadLibraryPreview(character.id, (loaded, error) =>
                 {
                     loading = false; request = null;
-                    if (!attached || !alive || !signedIn) { loaded?.Dispose(); return; }
+                    if (!attached || !alive) { loaded?.Dispose(); return; }
                     if (!PreviewVisible(card)) { loaded?.Dispose(); attempted = false; message.text = ""; return; }
                     if (error != null || loaded == null) { message.text = "Preview unavailable."; return; }
                     preview = loaded; image.image = preview.Texture; image.uv = SakuraLibraryPreview.FrameUv(0, preview.Frames, preview.Columns); message.text = "";
