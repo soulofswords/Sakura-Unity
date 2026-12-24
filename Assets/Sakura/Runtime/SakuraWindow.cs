@@ -238,6 +238,9 @@ namespace Sakura.Unity
             styledHandle = handle;
         }
 
+        [DllImport("user32.dll", EntryPoint = "PostMessageW")]
+        static extern bool PostCloseMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
         void AttachVisibilityShortcuts()
         {
             if (closing || quitting || shortcutWindow == handle) return;
@@ -255,6 +258,14 @@ namespace Sakura.Unity
                 if (message == WindowClose) closing = true;
                 bool removed = RemoveWindowSubclass(window, shortcutCallback, id);
                 if (shortcutWindow == window && (removed || message == WindowDestroyed)) shortcutWindow = IntPtr.Zero;
+                // DefSubclassProc can tear down Mono before this managed callback returns.
+                // Requeue the native close only after detaching, so it cannot recurse here.
+                if (message == WindowClose)
+                {
+                    if (!removed || !PostCloseMessage(window, message, wParam, lParam))
+                        System.Threading.Interlocked.Exchange(ref pendingClose, 1);
+                    return IntPtr.Zero;
+                }
                 return DefSubclassProc(window, message, wParam, lParam);
             }
             // WS_THICKFRAME reserves an accent-coloured top strip even without a caption.
@@ -289,7 +300,7 @@ namespace Sakura.Unity
             return DefSubclassProc(window, message, wParam, lParam);
         }
 
-        int visibilityRequest, commandRequest;
+        int visibilityRequest, commandRequest, pendingClose;
         void RemoveVisibilityShortcuts()
         {
             if (shortcutWindow != IntPtr.Zero &&
@@ -349,6 +360,10 @@ namespace Sakura.Unity
         void OnApplicationQuit()
         {
             HideForShutdown(IsPlayerWindow(handle) ? handle : FindPlayerWindow());
+#if SAKURA_PREVIEW_VERIFY && UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "--sakura-verify-layout") >= 0)
+                saveClosingPlacement = false;
+#endif
             var area = closingPlacement.normal;
             if (saveClosingPlacement && area.right > area.left && area.bottom > area.top)
             {

@@ -14,6 +14,28 @@ class BridgeTests(unittest.TestCase):
         cls.bridge = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.bridge)
 
+    def test_only_prime_saved_private_companion_runtime(self):
+        import json
+        import sys
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = root / 'settings.json'
+            prime = Mock()
+            runtime = types.SimpleNamespace(server_for_folder=prime)
+            local = dict(llm_provider='ollama', ollama_model='qwen3-vl:4b-instruct',
+                         ollama_models_folder=str(root / 'SakuraFastCache' / 'models'))
+            with patch.dict(sys.modules, {'ollama_runtime': runtime}), patch.object(
+                    self.bridge.os, 'environ', dict(self.bridge.os.environ, LOCALAPPDATA=tmp)):
+                for override in (dict(llm_provider='gemini'), dict(vtuber_tracking_only=True),
+                                 dict(ollama_models_folder=''), dict(ollama_model='sakura-native:abc')):
+                    cfg.write_text(json.dumps({**local, **override}))
+                    self.bridge._prime_private_runtime(root)
+                prime.assert_not_called()
+                cfg.write_text(json.dumps(local))
+                self.bridge._prime_private_runtime(root)
+                prime.assert_called_once_with(local['ollama_models_folder'])
+
     def test_comic_translation_waits_for_scroll_and_skips_unchanged_views(self):
         gate = self.bridge.TranslationFrames()
         first, scrolled = bytes(4096), bytes([180]) * 4096
@@ -411,6 +433,19 @@ class BridgeTests(unittest.TestCase):
             self.assertTrue(all(item['format'] == 'Live2D' for item in items))
             config.write_text(str(root / 'disconnected'), encoding='utf-8')
             self.assertEqual([item['path'] for item in self.bridge.read_catalog(source)], ['live2d/Local/local.model3.json'])
+
+    def test_catalog_preview_is_a_copy_and_never_replaces_full_result(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder)
+            models = source / "models"
+            models.mkdir()
+            for i in range(33):
+                (models / f"Model{i}.vrm").touch()
+            pages = []
+            result = self.bridge.read_catalog(source, on_preview=pages.append)
+            self.assertEqual(pages, [result[:16]])
+            self.assertEqual(len(result), 33)
+            self.assertEqual(result, self.bridge.read_catalog(source))
 
     def test_catalog_progress_keeps_stdout_as_one_json_result(self):
         import json

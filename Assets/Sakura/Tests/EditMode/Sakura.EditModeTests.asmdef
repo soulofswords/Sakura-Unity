@@ -2,7 +2,8 @@
   "name": "Sakura.EditModeTests",
   "rootNamespace": "Sakura.Unity.Tests",
   "references": [
-    "Sakura.Runtime"
+    "Sakura.Runtime",
+    "Mmd.Runtime"
   ],
   "includePlatforms": [
     "Editor"

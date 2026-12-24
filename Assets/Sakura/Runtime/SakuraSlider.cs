@@ -3,49 +3,54 @@ using UnityEngine.UIElements;
 
 namespace Sakura.Unity
 {
-    /// <summary>Slider with the filled portion the reference app draws from the minimum to the thumb.</summary>
     public sealed class SakuraSlider : Slider
     {
-        private VisualElement fillElement;
+        private readonly VisualElement fillElement;
 
-        public SakuraSlider(float start, float end, bool centeredThumb = false) : base(start, end) { Initialize(centeredThumb); }
-        public SakuraSlider(string label, float start, float end) : base(label, start, end) { Initialize(); }
+        public SakuraSlider(float start, float end) : this(null, start, end) { }
+        public SakuraSlider(string label, float start, float end) : base(label, start, end)
+        {
+            fillElement = AttachTrack(this);
+            SetValueWithoutNotify(value);
+        }
+
+        // The native thumb still handles input. Position the visible one relative
+        // to the fill so the Editor and player themes cannot shift it off track.
+        internal static VisualElement AttachTrack(VisualElement slider)
+        {
+            slider.AddToClassList("sakura-slider");
+            var fill = new VisualElement { pickingMode = PickingMode.Ignore };
+            fill.AddToClassList("sakura-slider-fill");
+            var thumb = new VisualElement { pickingMode = PickingMode.Ignore };
+            thumb.AddToClassList("sakura-slider-thumb");
+            fill.Add(thumb);
+            slider.Q(className: "unity-base-slider__tracker").Insert(0, fill);
+            return fill;
+        }
 
         public override void SetValueWithoutNotify(float newValue)
         {
             base.SetValueWithoutNotify(newValue);
-            UpdateFill();
+            if (fillElement != null)
+                fillElement.style.width = Length.Percent(100f * Mathf.InverseLerp(lowValue, highValue, value));
+        }
+    }
+
+    public sealed class SakuraSliderInt : SliderInt
+    {
+        private readonly VisualElement fillElement;
+
+        public SakuraSliderInt(string label, int start, int end) : base(label, start, end)
+        {
+            fillElement = SakuraSlider.AttachTrack(this);
+            SetValueWithoutNotify(value);
         }
 
-        private void Initialize(bool centeredThumb = false)
+        public override void SetValueWithoutNotify(int newValue)
         {
-            AddToClassList("sakura-slider");
-            fillElement = new VisualElement { pickingMode = PickingMode.Ignore };
-            fillElement.AddToClassList("sakura-slider-fill");
-            if (centeredThumb)
-            {
-                var thumb = new VisualElement { pickingMode = PickingMode.Ignore };
-                thumb.AddToClassList("sakura-slider-thumb");
-                fillElement.Add(thumb);
-            }
-            RegisterCallback<AttachToPanelEvent>(_ => AttachFill());
-        }
-
-        private void AttachFill()
-        {
-            var tracker = this.Q(className: "unity-base-slider__tracker");
-            if (tracker == null) return;
-            if (fillElement.parent != tracker) { fillElement.RemoveFromHierarchy(); tracker.Insert(0, fillElement); }
-            tracker.RegisterCallback<GeometryChangedEvent>(_ => UpdateFill());
-            UpdateFill();
-        }
-
-        private void UpdateFill()
-        {
-            if (fillElement == null) return;
-            float span = Mathf.Max(1e-6f, highValue - lowValue);
-            float ratio = Mathf.Clamp01((value - lowValue) / span);
-            fillElement.style.width = new Length(ratio * 100, LengthUnit.Percent);
+            base.SetValueWithoutNotify(newValue);
+            if (fillElement != null)
+                fillElement.style.width = Length.Percent(100f * Mathf.InverseLerp(lowValue, highValue, value));
         }
     }
 }

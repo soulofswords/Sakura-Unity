@@ -29,11 +29,13 @@ namespace Sakura.Unity
             owner.Add(tabs);
             string[] pages = viewport.LoadedFormat == "Live2D"
                 ? new[] { "Texture remapping","Texture coloring","Expressions & hotkeys","Bones","Mouth","Parameters","Effects","Motion" }
-                : new[] { "Texture remapping","Texture coloring","Expressions & hotkeys","Bones","Mouth","Effects" };
+                : new[] { "Texture remapping","Texture coloring","Expressions & hotkeys","Bones","Mouth","Effects","Motion" };
             foreach (string page in pages)
             {
                 string tab = page;
-                var button = new Button(() => Select(tab)) { text = tab }; button.AddToClassList("model-tab"); tabs.Add(button);
+                var button = new Button(() => Select(tab)) { text = tab }; button.AddToClassList("model-tab");
+                if (page == "Motion" && pages.Length == 7) button.style.width = Length.Percent(100);
+                tabs.Add(button);
             }
             body = new VisualElement(); body.AddToClassList("model-tab-body"); owner.Add(body);
             selected = initialTab ?? PlayerPrefs.GetString("sakura-model-settings-tab:" + (viewport.LoadedFormat ?? "none"),"Texture remapping");
@@ -65,8 +67,11 @@ namespace Sakura.Unity
 
         private void Motion()
         {
-            viewport.GetComponent<SakuraMotionRecorder>()?.BuildPanel(body);
-            viewport.AvatarRoot?.GetComponent<SakuraLive2DMotions>()?.BuildPanel(body);
+            if (viewport.LoadedFormat == "Live2D")
+            {
+                viewport.GetComponent<SakuraMotionRecorder>()?.BuildPanel(body);
+                viewport.AvatarRoot?.GetComponent<SakuraLive2DMotions>()?.BuildPanel(body);
+            }
             var motion = viewport.Idle;
             if (motion == null) { body.Add(new Label("Choose a model first.")); return; }
             foreach (string title in new[] { "Auto breathing","Auto blinking","Idle motions" })
@@ -81,6 +86,12 @@ namespace Sakura.Unity
                     else motion.IdleMotions = change.newValue;
                     motion.Save();
                 }); body.Add(toggle);
+            }
+            if (motion.Companion && motion.AuthoredIdleCount == 0)
+            {
+                var sway = new SakuraSlider("Idle sway", 0, 2) { value = motion.Sway, showInputField = true };
+                sway.RegisterValueChangedCallback(change => { if (viewport.Idle == motion) { motion.Sway = change.newValue; motion.Save(); } });
+                body.Add(sway);
             }
             var strength = new SakuraSlider("Breathing strength",0,2) { value = motion.BreathStrength, showInputField = true }; body.Add(strength);
             strength.RegisterValueChangedCallback(change => { if (viewport.Idle == motion) { motion.BreathStrength = change.newValue; motion.Save(); } });

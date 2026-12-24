@@ -55,6 +55,12 @@ def walk_linked_windows_library(root, extension, exclude_items=False):
                         or (exclude_items and directory == root and entry.name.casefold() == 'items')):
                         continue
                     try:
+                        # DirEntry already has the directory bit. Skip textures before creating stat objects.
+                        if not entry.is_dir(follow_symlinks=False) and not entry.name.lower().endswith(extension):
+                            continue
+                        if directory == root and extension == '.pmx' and entry.name.casefold() in {
+                                'stage', 'stages', 'tools & props', 'tools and props'}:
+                            continue
                         metadata = entry.stat(follow_symlinks=False)
                     except OSError:
                         continue
@@ -71,7 +77,7 @@ def walk_linked_windows_library(root, extension, exclude_items=False):
         yield directory, [], files
 
 
-def read_catalog(source, on_progress=None):
+def read_catalog(source, on_progress=None, on_preview=None):
     entries = []
     locations = [(source / 'models', '', None, None)]
     for format_name, prefix, kind, extension in (
@@ -82,6 +88,7 @@ def read_catalog(source, on_progress=None):
         if linked is not None:
             locations.append((linked, prefix, kind, extension))
     for models, prefix, linked_kind, extension in locations:
+        before = len(entries)
         base = models.resolve()
         checked_walk = bool(prefix) and os.name == 'nt'
         walk = (walk_linked_windows_library(base, extension, exclude_items=linked_kind == 'Live2D')
@@ -112,6 +119,10 @@ def read_catalog(source, on_progress=None):
                 if linked_kind == 'Live2D' and len(relative.parts) <= 2:
                     label = name[:-len(extension)]
                 entries.append({'name': label, 'path': prefix + relative.as_posix(), 'format': kind})
+                if on_preview and len(entries) - before == 16:
+                    on_preview(entries[:])
+        if on_preview and not prefix and 0 < len(entries) < 16:
+            on_preview(entries[:])
     return entries
 
 
@@ -730,12 +741,37 @@ def preview_sheet(content):
         return output.getvalue(), frames, columns
 
 
+def _prime_private_runtime(source):
+    """Overlap private server discovery with imports. Never load weights here."""
+    try:
+        cache = Path(os.environ['LOCALAPPDATA']) / 'SakuraFastCache' / 'models'
+        settings = json.loads((source / 'settings.json').read_text(encoding='utf8'))
+        if (not isinstance(settings, dict) or settings.get('llm_provider') != 'ollama'
+                or settings.get('vtuber_tracking_only')
+                or not str(settings.get('ollama_model', '')).startswith('qwen3-vl:')
+                or Path(settings.get('ollama_models_folder') or '') != cache):
+            return
+        from ollama_runtime import server_for_folder
+        server_for_folder(str(cache))
+    except (OSError, KeyError, TypeError, ValueError, RuntimeError, ImportError):
+        # The normal service startup retries and reports failures.
+        return
+
+
 def serve(source, edition='companion'):
+    # Leave source, model paths and mutable profiles in their installed locations.
+    # CPython checks bytecode against source timestamps before reusing it.
+    if (edition == 'companion' and os.name == 'nt' and os.getenv('LOCALAPPDATA')
+            and (source / 'use-ssd-cache.flag').is_file()):
+        sys.pycache_prefix = str(Path(os.environ['LOCALAPPDATA']) / 'SakuraFastCache' / 'pycache')
     # Resolve the worker beside this bridge before the backend can shadow it.
     from unity_tracking_api import install as install_tracking
     os.environ['SAKURA_DESKTOP'] = '1'
     sys.path.insert(0, str(source))
     os.chdir(source)
+    if (edition == 'companion' and os.name == 'nt' and (source / 'use-ssd-cache.flag').is_file()
+            and os.environ.get('SAKURA_VTUBER_INSTANCE') != '1'):
+        threading.Thread(target=_prime_private_runtime, args=(source,), daemon=True).start()
     if edition == 'vtuber':
         import product
         product.EDITION = 'vtuber'
@@ -914,6 +950,7 @@ def main():
     parser.add_argument('--source', required=True)
     parser.add_argument('--serve', action='store_true')
     parser.add_argument('--catalog-progress', action='store_true')
+    parser.add_argument('--catalog-preview', action='store_true')
     parser.add_argument('--edition', choices=('companion', 'vtuber'), default='companion')
     parser.add_argument('--import-format', choices=('pmx', 'vrm', 'live2d'))
     parser.add_argument('--package')
@@ -949,7 +986,15 @@ def main():
             progress = report_progress if args.catalog_progress else None
             if progress is not None:
                 progress()
-            print(json.dumps({'items': read_catalog(source, progress)}, ensure_ascii=True), flush=True)
+            def preview(items):
+                # One bounded first page, then a single authoritative list on stdout.
+                if len(items) <= 64:
+                    line = json.dumps({'items': items}, ensure_ascii=True)
+                    if len(line) <= 65536:
+                        print('CATALOG_PREVIEW ' + line, file=sys.stderr, flush=True)
+
+            items = read_catalog(source, progress, preview if args.catalog_preview else None)
+            print(json.dumps({'items': items}, ensure_ascii=True), flush=True)
     except (OSError, ValueError, RuntimeError) as error:
         print(json.dumps({'error': str(error)}), flush=True)
         return 1

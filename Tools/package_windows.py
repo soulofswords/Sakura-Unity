@@ -81,7 +81,7 @@ def managed_name(name):
             return True
         if parts[1:3] in (('tools', 'pmx-editor'), ('native', 'sakura-camera')):
             return True
-        if name == 'Sakura/product.json':
+        if name in ('Sakura/product.json', 'Sakura/sakura-project.cjs'):
             return True
         return len(parts) == 2 and Path(parts[1]).suffix.lower() in (
             '.py', '.pyd', '.dll', '.txt', '.md', '.ps1', '.command', '.ico')
@@ -220,11 +220,15 @@ def backend_from_package(source, payload):
         prior = safe_target(payload, name)
         relative = PurePosixPath(name).relative_to('Sakura')
         current = source.joinpath(*relative.parts)
-        updated_code = len(relative.parts) == 1 and relative.suffix == '.py' and current.is_file()
+        updated_code = len(relative.parts) == 1 and (
+            relative.suffix == '.py' or relative.name in ('sakura-project.cjs', 'sakura-project-LICENSE.txt')
+        ) and current.is_file()
         yield current if updated_code else prior, name
     yield from ((file, name) for name, file in portable.items())
-    for module in ('agent_computer_use.py', 'booking_workflow.py', 'token_budget_check.py', 'mobile_desktop.py',
-                   'live_reader.py', 'overlay_window.py', 'screen_reader.py', 'screen_translation.py'):
+    for module in ('agent_box.py','agent_native.py','agent_project.py','agent_pixels.py','sakura-project.cjs','sakura-project-LICENSE.txt','agent_goal.py', 'agent_editor.py', 'agent_desktop_workflow.py', 'agent_computer_use.py', 'computer_overlay.py', 'booking_workflow.py', 'token_budget_check.py', 'mobile_desktop.py',
+                   'agent_grounding.py', 'MiniSkydive-LICENSE.txt',
+                   'live_reader.py', 'overlay_window.py', 'screen_reader.py', 'screen_translation.py',
+                   'comic_japanese.py', 'kokoro_cuda_worker.py'):
         name = f'Sakura/{module}'
         if name not in names and (source / module).is_file():
             yield source / module, name

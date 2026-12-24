@@ -154,6 +154,7 @@ namespace Sakura.Unity
             int Depth(Transform bone) { int depth = 0; while (bone.parent != null) { depth++; bone = bone.parent; } return depth; }
             bones.Sort((a, b) => Depth(a.Bone).CompareTo(Depth(b.Bone)));
             playing = true;
+            Debug.Log($"[Sakura] wave started frame={Time.frameCount} dsp={AudioSettings.dspTime:F3}");
             return true;
         }
 

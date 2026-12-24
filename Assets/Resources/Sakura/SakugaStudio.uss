@@ -81,7 +81,8 @@
 .studio .chat-header { background-color: var(--wash); }
 .studio .footer { flex-wrap: wrap; }
 .studio .footer .status { flex-basis: 0; flex-grow: 1; min-width: 0; height: 34px; }
-.studio.compact .footer .status { flex-basis: 100%; }
+.studio.compact .footer .status { flex-basis: 0; max-width: none; margin-right: 8px; }
+.studio.compact.narrow-header .footer .status { min-width: 100%; margin-right: 0; }
 .studio.vtuber .footer { right: 24px; }
 .studio.vtuber .panel { bottom: 62px; }
 .studio.compact.vtuber .panel { bottom: 160px; }

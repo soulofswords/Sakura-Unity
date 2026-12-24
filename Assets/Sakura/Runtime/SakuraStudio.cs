@@ -387,6 +387,7 @@ namespace Sakura.Unity
             SakuraPanelResize.Attach(panel);
 
             footer = Element("footer", root); footer.name = "companion-statusbar";
+            footer.RegisterCallback<GeometryChangedEvent>(_ => FitCompactPanel());
             BuildFooter();
             ShowPanel("Character");
             ClosePanel();
@@ -409,6 +410,13 @@ namespace Sakura.Unity
                 if (compact != root.ClassListContains("compact"))
                     root.EnableInClassList("compact-chat-collapsed", compact);
                 root.EnableInClassList("compact", compact);
+                root.EnableInClassList("narrow-header", args.newRect.width < 500);
+                if (args.newRect.size != args.oldRect.size)
+                {
+                    // Inline dimensions from dragging a panel belong to the previous window.
+                    panel.style.top = panel.style.right = panel.style.width = panel.style.bottom = StyleKeyword.Null;
+                    FitCompactPanel();
+                }
                 root.EnableInClassList("labeled-navigation", args.newRect.width >= 1060);
                 if (dockHoverLabel != null && args.newRect.width >= 1060)
                     dockHoverLabel.style.display = DisplayStyle.None;
@@ -690,8 +698,12 @@ namespace Sakura.Unity
         private void BuildQuickControls(VisualElement workspace)
         {
             var controls = Element("quick-controls", workspace);
-            var chat = LocalizedButton("studio.chat.compact", "Chat", () => root.EnableInClassList("compact-chat-collapsed",
-                !root.ClassListContains("compact-chat-collapsed")), controls);
+            var chat = LocalizedButton("studio.chat.compact", "Chat", () =>
+            {
+                bool opening = root.ClassListContains("compact-chat-collapsed");
+                if (opening) ClosePanel();
+                root.EnableInClassList("compact-chat-collapsed", !opening);
+            }, controls);
             chat.name = "compact-chat"; LocalizeTooltip(chat, "studio.chat.showHide", "Show or hide chat");
             transparencyButton = Button("◐", ToggleCharacterOnly, controls);
             transparencyButton.name = "compact-transparency"; LocalizeTooltip(transparencyButton, "studio.quick.transparency", "Show only the character. Double-click the stage or press Ctrl+Shift+T to return.");
@@ -858,6 +870,13 @@ namespace Sakura.Unity
             bool systemLight = theme == "system" && SakuraWindow.SystemUsesLightTheme();
             lightTheme = theme == "light" || theme == "system" && systemLight;
             root.EnableInClassList("light", lightTheme); RefreshIconColors();
+        }
+
+        private void FitCompactPanel()
+        {
+            if (!root.ClassListContains("compact") || footer.layout.height <= 0 || float.IsNaN(footer.layout.y)) return;
+            // The workspace and the footer share the same bottom edge.
+            panel.style.bottom = Mathf.Max(12f, root.layout.height - footer.layout.y + 10f);
         }
 
         private void ResizeChat()
@@ -1162,8 +1181,14 @@ namespace Sakura.Unity
 
         private void ShowPanel(string name, string settingsTab)
         {
+            if (root.ClassListContains("compact")) root.AddToClassList("compact-chat-collapsed");
             bool wasClosed = panel.ClassListContains("panel-closed");
             bool animate = wasClosed || panelMotion != null;
+            if (name != CurrentPanel || wasClosed)
+            {
+                var scroll = panelBody.GetFirstAncestorOfType<ScrollView>();
+                if (scroll != null) scroll.scrollOffset = Vector2.zero;
+            }
             CurrentPanel = name;
             panel.RemoveFromClassList("panel-closed");
             if (wasClosed)
@@ -1232,6 +1257,8 @@ namespace Sakura.Unity
             }
             else if (name == "Companion lounge" && CurrentMode == "Companion")
             {
+                if (Application.platform == RuntimePlatform.WindowsPlayer || Application.platform == RuntimePlatform.WindowsEditor)
+                    BuildComputerUseButton(panelBody);
                 var tabs = Element("row", panelBody);
                 Button("Group chat", () => ShowPanel(name, "Group chat"), tabs);
                 Button("Activities", () => ShowPanel(name, "Activities"), tabs);
@@ -1530,7 +1557,7 @@ namespace Sakura.Unity
         {
             var sizing = Element("size-row", parent);
             Label("Size", "size-label", sizing);
-            var slider = new SakuraSlider(80, 175, centeredThumb: true) { name = "outside-size-slider" };
+            var slider = new SakuraSlider(80, 175) { name = "outside-size-slider" };
             slider.SetValueWithoutNotify(outsideSize * 100);
             sizing.Add(slider);
             var value = Label($"{Mathf.RoundToInt(slider.value)}%", "size-value", sizing);
@@ -1706,6 +1733,48 @@ namespace Sakura.Unity
             await viewport.LoadModel(backend.SourceFolder, sample);
         }
 
+        private void BuildComputerUseButton(VisualElement parent)
+        {
+            var launch = Button("", () =>
+            {
+                SwitchMode("Agent", remember: false);
+                agentPanel?.DraftDesktopTask();
+            }, parent);
+            launch.name = "lounge-computer-use";
+            LocalizeTooltip(launch, "studio.lounge.desktopHint", "Describe what Sakura should do on this PC, then start the task.");
+            launch.style.flexDirection = FlexDirection.Row;
+            launch.style.alignItems = Align.Center;
+            launch.style.justifyContent = Justify.Center;
+            launch.style.minHeight = 42;
+            launch.style.marginBottom = 8;
+            var icon = new VisualElement { pickingMode = PickingMode.Ignore };
+            icon.style.width = icon.style.height = 24;
+            icon.style.marginRight = 7;
+            icon.generateVisualContent += context =>
+            {
+                var p = context.painter2D;
+                p.fillColor = launch.resolvedStyle.color;
+                p.BeginPath();
+                p.MoveTo(new Vector2(3, 4));
+                p.LineTo(new Vector2(19, 12));
+                p.LineTo(new Vector2(12, 14));
+                p.LineTo(new Vector2(9, 21));
+                p.ClosePath();
+                p.Fill();
+                p.BeginPath();
+                p.MoveTo(new Vector2(17, 1));
+                p.QuadraticCurveTo(new Vector2(17, 5), new Vector2(22, 6));
+                p.QuadraticCurveTo(new Vector2(17, 6), new Vector2(17, 11));
+                p.QuadraticCurveTo(new Vector2(16, 6), new Vector2(12, 6));
+                p.QuadraticCurveTo(new Vector2(16, 5), new Vector2(17, 1));
+                p.Fill();
+            };
+            launch.Add(icon);
+            var caption = new Label { pickingMode = PickingMode.Ignore };
+            launch.Add(caption);
+            BindLocalization(caption, () => caption.text = SakuraLocalization.L("studio.lounge.desktop", "Computer use"));
+        }
+
         private void OpenSetupGuide() => SakuraSetupGuide.Attach(this, root).Open();
 
         private void DraftAgentHelp(string instructions)
@@ -1745,8 +1814,8 @@ namespace Sakura.Unity
         {
             string key = !backend.Connected
                 ? (backend.Connecting ? "connecting" : "offline")
-                : backend.CatalogLoading && (initialCatalog || catalogFailed) ? "loadingLibrary" : catalogFailed ? "libraryFailed" : "";
-            if (ControlsHidden || output?.CaptureActive == true) key = "";
+                : backend.CatalogLoading && ((initialCatalog && catalog.Length == 0) || catalogFailed) ? "loadingLibrary" : catalogFailed ? "libraryFailed" : "";
+            if (ControlsHidden || output?.CaptureActive == true || key == "loadingLibrary" || key == "connecting") key = "";
             if (key == recoveryKey) return;
             recoveryKey = key;
             serviceRecovery.style.display = key.Length == 0 ? DisplayStyle.None : DisplayStyle.Flex;
@@ -1853,7 +1922,7 @@ namespace Sakura.Unity
             catalogSelectionLabels.Clear();
             var card = Element("card", panelBody);
             LocalizedLabel("studio.catalog.title", "Browse characters", "card-title", card);
-            if (catalog.Length == 0)
+            if (catalog.Length == 0 && !backend.CatalogLoading)
             {
                 LocalizedButton("startup.trySample", "Try sample avatar", () => _ = TrySampleAvatar(), card);
                 var migration = new Foldout { text = SakuraLocalization.L("studio.catalog.bringLibrary", "Bring my existing Sakura library"), value = true };
@@ -1937,7 +2006,7 @@ namespace Sakura.Unity
             var framing = Element("card", panelBody);
             Label(SakuraLocalization.L("studio.catalog.framing", "Framing & customization"), "card-title", framing);
             var sizeRow = Element("size-row", framing); Label(SakuraLocalization.L("studio.catalog.size", "Size"), "size-label", sizeRow);
-            var size = new SakuraSlider(viewport.MinimumZoomPercent, viewport.MaximumZoomPercent, centeredThumb: true) { name = "character-zoom-slider" };
+            var size = new SakuraSlider(viewport.MinimumZoomPercent, viewport.MaximumZoomPercent) { name = "character-zoom-slider" };
             size.AddToClassList("character-zoom-slider");
             size.tooltip = SakuraLocalization.L("studio.catalog.zoomTooltip", "Drag to zoom the character. Double-click for 100%. Scrolling over the character also zooms.");
             sizeRow.Add(size);
@@ -2202,7 +2271,7 @@ namespace Sakura.Unity
 
         private void DisplayCatalog(CharacterEntry[] entries)
         {
-            bool changed = catalog.Length != entries.Length;
+            bool changed = catalog.Length != entries.Length || entries.Length == 0;
             for (int i = 0; !changed && i < entries.Length; i++)
                 changed = catalog[i].path != entries[i].path || catalog[i].name != entries[i].name || catalog[i].format != entries[i].format;
             catalog = entries;
@@ -2496,8 +2565,6 @@ namespace Sakura.Unity
                 if (reply["avatar_expression"] is Newtonsoft.Json.Linq.JObject expression
                     && viewport.AvatarRoot?.GetComponent<SakuraAvatarExpressions>()?.ApplyByLabel(expression) != true)
                     SetStatus(SakuraLocalization.L("studio.status.expressionUnavailable", "That expression is unavailable or has an ambiguous name. Choose one in Expressions & hotkeys."));
-                string motion = (string)reply["avatar_motion"];
-                if (!string.IsNullOrEmpty(motion)) avatarActions.Gesture(motion);
                 avatarActions.TrackingOwnsMotion = tracking != null && tracking.Source != SakuraTracking.InputSource.Off;
                 avatarActions.Dispatch(reply);
             }

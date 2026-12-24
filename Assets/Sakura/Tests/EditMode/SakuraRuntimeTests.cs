@@ -14,6 +14,18 @@ namespace Sakura.Unity.Tests
     public sealed class SakuraRuntimeTests
     {
         [Test]
+        public void UnusedPmxVerticesCannotInflateBounds()
+        {
+            var model = new Mmd.Parser.MmdModelDefinition();
+            foreach (float x in new[] { 1f, 1e38f, 2f, 3f })
+                model.vertices.Add(new Mmd.Parser.MmdVertexDefinition { index = model.vertices.Count, position = new[] {x, 0f, 0f} });
+            model.indices.AddRange(new[] { 2, 0, 3 });
+            Assert.AreEqual(1, SakuraModelImport.RepairPmxReferences(model));
+            CollectionAssert.AreEqual(new[] { 1f, 2f, 2f, 3f }, model.vertices.Select(v => v.position[0]));
+            Assert.AreEqual(0, SakuraModelImport.RepairPmxReferences(model));
+        }
+
+        [Test]
         public void UpdatesNeverOfferXcodeOrTheOtherLinuxEdition()
         {
             JObject Asset(string suffix)
@@ -331,13 +343,36 @@ namespace Sakura.Unity.Tests
         [TestCase("J_Sec_L_Bust2", true)]
         [TestCase("breast.R", true)]
         [TestCase("右胸１", true)]
+        [TestCase("Breast_L_C1", true)]
+        [TestCase("OppaiBoneR00", true)]
         [TestCase("左乳", true)]
+        [TestCase("左胸上2", true)]
+        [TestCase("右胸下先", true)]
+        [TestCase("左胸変形", true)]
+        [TestCase("cf_s_bust01_L", true)]
+        [TestCase("cf_j_bust01_R_01", true)]
+        [TestCase("左胸飾り", false)]
+        [TestCase("おっぱい調整", false)]
         [TestCase("UpperChest", false)]
         [TestCase("胸", false)]
         [TestCase("Breastplate_L", false)]
         public void OnlyBreastRigBonesSelectTheFeminineVoice(string bone, bool expected)
         {
             Assert.That(SakuraAvatarViewport.IsBreastBone(bone), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void PmxRepairPreservesAuthoredMotionUnlessPositionsFail()
+        {
+            var sample = new SakuraRigMonitor.Measurement { name = "左胸上2", total = 80, jitter = 55 };
+            Assert.That(sample.Unstable, Is.True);
+            Assert.That(sample.CanAutoFix(true), Is.False);
+            Assert.That(sample.CanAutoFix(false), Is.True);
+            sample.bad = 3;
+            Assert.That(sample.CanAutoFix(true), Is.True);
+            sample.bad = 0;
+            sample.name = "Hair_L";
+            Assert.That(sample.CanAutoFix(true), Is.True);
         }
 
         [Test]

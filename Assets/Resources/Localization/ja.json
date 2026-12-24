@@ -1,4 +1,6 @@
 {
+  "studio.lounge.desktop": "パソコン操作",
+  "studio.lounge.desktopHint": "このパソコンでさくらにしてほしいことを入力し、タスクを開始してください。",
   "settings.startup.title": "Windows の起動",
   "settings.startup.run": "サインイン時に Sakura を開く",
   "settings.startup.resume": "保存した AI プロバイダーとモデルで Companion が開きます。",

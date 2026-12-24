@@ -16,7 +16,7 @@ class ExpressiveSpeechTests(unittest.TestCase):
             engine = Mock()
             kokoro = types.SimpleNamespace(from_session=Mock(return_value=engine))
             ort = types.SimpleNamespace(SessionOptions=Mock(), InferenceSession=Mock())
-            with (patch.dict(sys.modules, onnxruntime=ort, kokoro_onnx=types.SimpleNamespace(Kokoro=kokoro)),
+            with (patch.dict(sys.modules, soundfile=Mock(), onnxruntime=ort, kokoro_onnx=types.SimpleNamespace(Kokoro=kokoro)),
                   patch.object(speech, 'ensure_assets'), patch.object(speech, '_engine', None),
                   patch.object(speech, '_status', {})):
                 self.assertEqual(speech.prepare()['phase'], 'ready')

@@ -1,4 +1,6 @@
 {
+  "studio.lounge.desktop": "कंप्यूटर नियंत्रण",
+  "studio.lounge.desktopHint": "इस पीसी पर सकुरा से आप क्या करवाना चाहते हैं, लिखें और फिर काम शुरू करें।",
   "settings.startup.title": "Windows स्टार्टअप",
   "settings.startup.run": "साइन इन करते समय Sakura खोलें",
   "settings.startup.resume": "Sakura आपके सहेजे गए AI प्रदाता और मॉडल के साथ Companion में खुलेगा।",

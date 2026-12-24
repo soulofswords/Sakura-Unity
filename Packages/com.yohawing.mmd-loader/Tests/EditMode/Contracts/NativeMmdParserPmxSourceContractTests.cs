@@ -9,6 +9,29 @@ namespace Mmd.Tests
     [TestFixture]
     public sealed class NativeMmdParserPmxSourceContractTests
     {
+        [TestCase("none", "")]
+        [TestCase("add", "reflection.png")]
+        [TestCase("multiply", "reflection.png")]
+        [TestCase("subTexture", "reflection.png")]
+        public void ExplicitlyDisabledSphereDoesNotRequestAnUnusedTexture(string mode, string expected)
+        {
+            var snapshot = new NativeMmdParser.PmxModelSourceSnapshot
+            {
+                materials = new[]
+                {
+                    new NativeMmdParser.PmxModelSourceMaterial
+                    {
+                        sphereMode = mode,
+                        sphereTexturePath = "reflection.png",
+                        texturePath = "colour.png"
+                    }
+                }
+            };
+            var material = NativeMmdParser.BuildModelDefinition(snapshot).materials[0];
+            Assert.That(material.sphereTexture, Is.EqualTo(expected));
+            Assert.That(material.texture, Is.EqualTo("colour.png"));
+        }
+
         [Test]
         public void BuildModelDefinitionUsesNonJsonSnapshotWithoutNativeInvocation()
         {

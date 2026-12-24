@@ -45,9 +45,12 @@ namespace Sakura.Unity
             int repairs = RepairPmxReferences(model);
             var authoredTextures = model.materials.Select(item => new[] { item.texture, item.sphereTexture, item.toonShared ? "Shared toon " + (item.sharedToonIndex + 1) : item.toonTexture }).ToArray();
             ApplyPackageTextureOverrides(path, model);
-            var instance = model.bones.Count == 0
+            MmdUnityModelInstance Create() => model.bones.Count == 0
                 ? MmdUnityModelFactory.CreateStaticModel(model, path, .08f, MmdMaterialPreset.MmdToonLit)
                 : MmdUnityModelFactory.CreateSkinnedModel(model, path, .08f, MmdMaterialPreset.MmdToonLit);
+            if (!thumbnail) status("Preparing PMX textures…");
+            var instance = thumbnail ? Create() : await MmdRuntimeTextureResolver.WithPreparedPngs(
+                path, model.materials.Select(m => m.texture).Distinct().ToArray(), Create, token);
             var resources = instance.Root.AddComponent<SakuraImportedAssets>();
             resources.Owned.Add(instance.Mesh);
             resources.Owned.AddRange(instance.Materials);
@@ -60,8 +63,8 @@ namespace Sakura.Unity
             }
             status("PMX loaded · " + instance.Materials.Length + " materials · " + instance.LoadedDiffuseTextureCount +
                 " colour textures · " + instance.LoadedToonTextureCount + " toon maps · " + instance.LoadedSphereTextureCount +
-                " sphere maps · " + instance.SkippedTextureReferenceCount + " unresolved references" +
-                (repairs == 0 ? "" : " · " + repairs + " invalid PMX references repaired for this session"));
+                " sphere maps · " + (instance.MissingTextureReferenceCount + instance.UnsupportedTextureReferenceCount) + " unresolved references" +
+                (repairs == 0 ? "" : " · " + repairs + " PMX import corrections this session"));
             return instance.Root;
         }
 
@@ -71,6 +74,29 @@ namespace Sakura.Unity
             var morphs = new HashSet<int>(model.morphs.Select(morph => morph.index));
             var materials = new HashSet<int>(model.materials.Select(material => material.index)) { -1 };
             int repairs = 0;
+            // Mesh bounds include orphan vertices. Some PMX exports leave coordinates near
+            // float.MaxValue there. Keep the vertex and morph indices stable in memory.
+            if (model.indices.Count > 0)
+            {
+                var used = new bool[model.vertices.Count];
+                foreach (int index in model.indices)
+                {
+                    if ((uint)index >= (uint)used.Length)
+                        throw new InvalidDataException("PMX triangle refers to an invalid vertex.");
+                    used[index] = true;
+                }
+                var anchor = model.vertices[model.indices[0]].position;
+                bool adjustedBounds = false;
+                for (int i = 0; i < used.Length; i++)
+                {
+                    if (used[i]) continue;
+                    var vertex = model.vertices[i];
+                    if (vertex.position.Length != 3 || anchor.Length != 3 || (vertex.position[0] == anchor[0] && vertex.position[1] == anchor[1] && vertex.position[2] == anchor[2])) continue;
+                    Array.Copy(anchor, vertex.position, 3);
+                    adjustedBounds = true;
+                }
+                if (adjustedBounds) repairs++;
+            }
             foreach (var morph in model.morphs)
             {
                 if (string.IsNullOrWhiteSpace(morph.name))

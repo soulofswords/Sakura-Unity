@@ -197,6 +197,7 @@ namespace Sakura.Unity
         void Update()
         {
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            if (System.Threading.Interlocked.Exchange(ref pendingClose, 0) != 0) { RequestQuit(); return; }
             MaintainWindowFrame();
             int shortcut = System.Threading.Interlocked.Exchange(ref visibilityRequest, 0);
             if (shortcut != 0) VisibilityShortcut?.Invoke(shortcut == 2);

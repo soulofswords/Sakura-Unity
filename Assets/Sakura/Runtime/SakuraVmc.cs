@@ -165,7 +165,7 @@ namespace Sakura.Unity
             var port = new IntegerField("VMC port") { value = options.port, isDelayed = true }; owner.Add(port);
             var units = new FloatField("PMX meters per model unit") { value = options.unitScale, isDelayed = true }; owner.Add(units);
             var mirror = new Toggle("Mirror VMC movement") { value = options.mirror }; owner.Add(mirror);
-            var rate = new SliderInt("Send rate", 1, 60) { value = options.frameRate, showInputField = true }; owner.Add(rate);
+            var rate = new SakuraSliderInt("Send rate", 1, 60) { value = options.frameRate, showInputField = true }; owner.Add(rate);
             var status = new Label(Status); status.AddToClassList("description"); owner.Add(status);
             void Run(Action action) { try { action(); } catch (Exception error) { Status = error.Message; status.text = Status; } }
             async void Configure()

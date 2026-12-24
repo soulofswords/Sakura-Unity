@@ -111,7 +111,8 @@ namespace Sakura.Unity
             approvalMode = Button("Approval", () => ChangePolicy("ask", false), execution); approvalMode.name = "agent-run-approval";
             automaticMode = Button("Auto", () => ChangePolicy("balanced", true), execution); automaticMode.name = "agent-run-auto";
             approvalMode.tooltip = "Request approval for changes in this task";
-            automaticMode.tooltip = "Automatically advance through allowed steps and pause for approvals";
+            automaticMode.tooltip = "Remember Auto for local tasks. Sensitive actions still require review.";
+            ApplyPolicy(PlayerPrefs.GetInt("sakura.agent.rememberAuto", 0) == 1 ? "balanced" : "ask", null);
             provider = new DropdownField(new List<string> { "Current Companion model" }, 0); provider.name = "agent-provider"; provider.tooltip = "Planning AI"; buttons.Add(provider);
             Button("Send", SendMessage, buttons).name = "agent-send";
             var start = Button("Start task", StartTask, buttons); start.name = "agent-start"; start.AddToClassList("agent-primary");
@@ -155,6 +156,9 @@ namespace Sakura.Unity
         private void ChangePolicy(string mode, bool? continuation)
         {
             ApplyPolicy(mode, continuation);
+            // Never carry full access into the next session.
+            PlayerPrefs.SetInt("sakura.agent.rememberAuto", approvalPolicy == "balanced" && autoContinue.value ? 1 : 0);
+            PlayerPrefs.Save();
             status.text = "Approval policy set for the next task.";
         }
         private void ApplyPolicy(string mode, bool? continuation)
@@ -238,9 +242,34 @@ namespace Sakura.Unity
             if (accelerator != "vulkan" && accelerator != "cuda") throw new ArgumentException("Choose Vulkan or CUDA for runtime installation.", nameof(accelerator));
             return new JObject { ["engine"] = engine == "colibri" ? "colibri" : "llama.cpp", ["backend"] = engine == "colibri" ? "vulkan" : accelerator };
         }
+        private const string DesktopPrefix = "Use desktop: ";
+
+        internal void DraftDesktopTask()
+        {
+            DraftHelpTask(DesktopPrefix);
+            FocusDesktopDraft();
+        }
+
+        private void FocusDesktopDraft()
+        {
+            goal.schedule.Execute(() =>
+            {
+                if (!string.Equals(goal.value?.Trim(), DesktopPrefix.Trim(), StringComparison.OrdinalIgnoreCase)) return;
+                goal.value = DesktopPrefix;
+                goal.Focus();
+                goal.SelectRange(DesktopPrefix.Length, DesktopPrefix.Length);
+            });
+        }
+
         private void StartTask()
         {
             if (busy || backend.Busy || pendingReply != null) return;
+            if (string.Equals(goal.value?.Trim(), DesktopPrefix.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                status.text = SakuraLocalization.L("studio.lounge.desktopHint", "Describe what Sakura should do on this PC, then start the task.");
+                FocusDesktopDraft();
+                return;
+            }
             if(string.IsNullOrWhiteSpace(goal.value) || string.IsNullOrWhiteSpace(workspace.value)) { owner.Q<Foldout>("agent-task-options").value = true; status.text = "Describe the task and choose an existing workspace folder."; return; }
             busy = true; status.text = "Creating task…";
             var request = BuildTaskRequest(goal.value, workspace.value, autoContinue.value, approvalPolicy, shellScope.index == 1 ? "docker_only" : "host_allowed", readOnly.value);

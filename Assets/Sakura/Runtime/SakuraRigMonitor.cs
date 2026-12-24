@@ -20,6 +20,10 @@ namespace Sakura.Unity
             public static bool ShouldRepair(int total, int bad, int jitter, int outsideLimit, int persistentBend, bool manualRepair)
                 => bad >= 3 || (total >= 30 && (jitter >= 12 || outsideLimit >= Math.Max(20, (total * 7 + 9) / 10) ||
                     (manualRepair && persistentBend * 5 >= total * 2)));
+            // Chest motion alone can exceed the generic jitter threshold.
+            public bool CanAutoFix(bool isPmx) =>
+                !isPmx || bad >= 3 || !SakuraAvatarViewport.IsBreastBone(name);
+
             public void Add(Vector3 position, Vector3 rest, Quaternion rotation, Quaternion reference, Quaternion previous,
                 float unit, float maxAngle, bool hair)
             {
@@ -168,7 +172,7 @@ namespace Sakura.Unity
             try
             {
                 report.measurements = nodes.Select(node => node.data).ToList();
-                var candidates = nodes.Where(node => !node.ignored && !node.frozen() && Measurement.ShouldRepair(
+                var candidates = nodes.Where(node => !node.ignored && !node.frozen() && node.data.CanAutoFix(pmx != null) && Measurement.ShouldRepair(
                     node.data.total, node.data.bad, node.data.jitter, node.data.outsideLimit, node.data.persistentBend, repair))
                     .ToArray();
                 if (repair) report.frozen = report.frozen.Concat(candidates.Select(node => node.data.id)).Distinct().ToList();

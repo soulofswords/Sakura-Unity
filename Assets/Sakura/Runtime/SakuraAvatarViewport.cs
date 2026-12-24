@@ -14,6 +14,13 @@ namespace Sakura.Unity
 {
     public sealed class SakuraAvatarViewport : MonoBehaviour
     {
+        public static async Task<GameObject> LoadVrm(string path, CancellationToken token)
+        {
+            var instance = await Vrm10.LoadPathAsync(path, canLoadVrm0X: true,
+                materialGenerator: new UrpVrm10MaterialDescriptorGenerator(), ct: token);
+            return instance == null ? null : instance.gameObject;
+        }
+
         public event Action<string> StatusChanged;
         public event Action ModelChanged;
         public event Action<bool> AvatarTapped;
@@ -387,12 +394,7 @@ namespace Sakura.Unity
                 string format = path.EndsWith(".vrm", StringComparison.OrdinalIgnoreCase) ? "VRM" : path.EndsWith(".pmx", StringComparison.OrdinalIgnoreCase) ? "PMX" : "Live2D";
                 StatusChanged?.Invoke("Loading " + format + " into Unity…");
                 GameObject loaded;
-                if (format == "VRM")
-                {
-                    var instance = await Vrm10.LoadPathAsync(path, canLoadVrm0X: true,
-                        materialGenerator: new UrpVrm10MaterialDescriptorGenerator(), ct: importToken);
-                    loaded = instance == null ? null : instance.gameObject;
-                }
+                if (format == "VRM") loaded = await LoadVrm(path, importToken);
                 else if (format == "PMX") loaded = await SakuraModelImport.LoadPmx(path, importToken, text => { ImportDetails = text; StatusChanged?.Invoke(text); });
                 else loaded = SakuraModelImport.LoadLive2D(path);
                 if (loaded == null) throw new InvalidOperationException("The importer returned no model.");
@@ -464,7 +466,7 @@ namespace Sakura.Unity
         }
 
         private static readonly Regex BreastBone = new Regex(
-            @"(?:breasts?|bust|oppai|boobs?|乳房|おっぱい|[左右][乳胸]|[乳胸][左右]|[乳胸][_. -]*[lr])(?:[_. -]*(?:left|right|[lr]))?[_. -]*\d*(?:[_. -]*(?:end|tip))?$",
+            @"(?:breasts?(?:_[lr]_c\d+)?|bust|oppai(?:bone)?|boobs?|乳房|おっぱい|[左右][乳胸](?:上|下|変形|操作|親)?先?|[乳胸][左右]|[乳胸][_. -]*[lr])(?:[_. -]*\d+)?(?:[_. -]*(?:left|right|[lr]))?[_. -]*\d*(?:[_. -]*(?:end|tip))?$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         public static bool IsBreastBone(string name) =>

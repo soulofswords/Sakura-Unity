@@ -198,9 +198,66 @@ namespace Mmd.Tests
             finally { UnityEngine.Object.DestroyImmediate(texture); }
         }
 
+        [TestCase(1)]
+        [TestCase(2)]
+        [TestCase(4)]
+        [TestCase(8)]
+        public void IndexedPngPreservesTransparencyAndPackedRowPadding(int depth)
+        {
+            int stride = (3 * depth + 7) / 8;
+            var data = new byte[2 * (stride + 1)];
+            data[1] = (byte)(1 << (8 - depth));
+            data[stride + 1] = 2; // Up filter repeats the first row.
+            var png = CreatePng(3, 2, data, bitDepth: (byte)depth, colorType: 3,
+                palette: new byte[] { 10,20,30,40,50,60 }, alpha: new byte[] { 7 });
+            var image = MmdPngDecoder.DecodePixels(png, MmdTextureDecodeBudget.Default);
+            for (int i = 0; i < 6; i++)
+                Assert.That(image.pixels[i], Is.EqualTo(i % 3 == 0 ?
+                    new Color32(40,50,60,255) : new Color32(10,20,30,7)));
+        }
+
+        [Test]
+        public void IndexedPngRejectsMissingAndOutOfRangePalette()
+        {
+            byte[] row = { 0, 1 };
+            foreach (var palette in new byte[]?[] { null, new byte[] { 1,2,3 }, new byte[] { 1,2 } })
+            {
+                var png = CreatePng(1, 1, row, colorType: 3, palette: palette);
+                Assert.Throws<ArgumentException>(() => MmdPngDecoder.DecodePixels(png, MmdTextureDecodeBudget.Default));
+            }
+        }
+
+        [Test]
+        public void Adam7RestoresOddDimensionsAndResetsFiltersBetweenPasses()
+        {
+            // Five by five grayscale ramp, Up on each pass's first row.
+            byte[] data = { 2,1, 2,5, 2,21,25, 2,3, 2,20, 2,11,13,15,
+                2,2,4, 2,10,10, 2,10,10, 2,6,7,8,9,10, 2,10,10,10,10,10 };
+            var png = CreatePng(5, 5, data, colorType: 0, interlace: 1);
+            var image = MmdPngDecoder.DecodePixels(png, MmdTextureDecodeBudget.Default);
+            for (int i = 0; i < 25; i++)
+                Assert.That(image.pixels[(4 - i / 5) * 5 + i % 5].r, Is.EqualTo(i + 1));
+        }
+
+        [Test]
+        public void Adam7SkipsEmptyPassesForNarrowImages()
+        {
+            var png = CreatePng(1, 1, new byte[] { 0, 3, 4, 5 }, colorType: 2, interlace: 1);
+            var image = MmdPngDecoder.DecodePixels(png, MmdTextureDecodeBudget.Default);
+            Assert.That(image.pixels[0], Is.EqualTo(new Color32(3, 4, 5, 255)));
+        }
+
+        [Test]
+        public void Adam7CountsEachFilterByteAgainstTheInflationBudget()
+        {
+            // 2x2 RGBA uses 18 bytes in plain rows and 19 across three passes.
+            var png = CreatePng(2, 2, new byte[19], interlace: 1);
+            var budget = new MmdTextureDecodeBudget(1024, 2, 4, 18, 8);
+            Assert.Throws<ArgumentException>(() => MmdPngDecoder.DecodePixels(png, budget));
+        }
+
         [TestCase(4, 6, 0, "bit depth 4")]
-        [TestCase(8, 3, 0, "color type 3")]
-        [TestCase(8, 6, 1, "interlace")]
+        [TestCase(8, 6, 2, "interlace")]
         public void UnsupportedPngModesAreRejectedBeforeInflation(
             byte bitDepth,
             byte colorType,
@@ -306,7 +363,9 @@ namespace Mmd.Tests
             int ancillaryChunks = 0,
             byte bitDepth = 8,
             byte colorType = 6,
-            byte interlace = 0)
+            byte interlace = 0,
+            byte[]? palette = null,
+            byte[]? alpha = null)
         {
             using var stream = new MemoryStream();
             stream.Write(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }, 0, 8);
@@ -322,6 +381,8 @@ namespace Mmd.Tests
                 WriteChunk(stream, "IHDR", header.ToArray());
             }
 
+            if (palette != null) WriteChunk(stream, "PLTE", palette);
+            if (alpha != null) WriteChunk(stream, "tRNS", alpha);
             for (int i = 0; i < ancillaryChunks; i++)
             {
                 WriteChunk(stream, "tEXt", Array.Empty<byte>());

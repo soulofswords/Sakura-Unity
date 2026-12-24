@@ -236,7 +236,8 @@ namespace Mmd.Parser
                     index = i,
                     name = NonEmptyMaterialName(material.name, i),
                     texture = material.texturePath ?? string.Empty,
-                    sphereTexture = material.sphereTexturePath ?? string.Empty,
+                    // PMX exporters can leave a texture index behind when sphere mapping is off.
+                    sphereTexture = material.sphereMode == "none" ? string.Empty : material.sphereTexturePath ?? string.Empty,
                     toonTexture = material.toonTexturePath ?? string.Empty,
                     alpha = Clamp01(GetFloat(material.diffuse, 3, 1.0f)),
                     diffuseColor = ClampColor3(Vec3From4(material.diffuse), new[] { 1.0f, 1.0f, 1.0f }),

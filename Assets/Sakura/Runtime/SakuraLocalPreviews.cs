@@ -85,7 +85,7 @@ namespace Sakura.Unity
                 string path = ResolvePreviewPath(folder, relative);
                 var file = new FileInfo(path);
                 var mapping = new FileInfo(Path.Combine(file.DirectoryName, "textures.json"));
-                string stamp = $"{path}|{file.Length}|{file.LastWriteTimeUtc.Ticks}|{file.Directory.LastWriteTimeUtc.Ticks}|{mapping.LastWriteTimeUtc.Ticks}";
+                string stamp = $"preview2|{path}|{file.Length}|{file.LastWriteTimeUtc.Ticks}|{file.Directory.LastWriteTimeUtc.Ticks}|{mapping.LastWriteTimeUtc.Ticks}";
                 using var hash = SHA256.Create();
                 string name = BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(stamp))).Replace("-", "");
                 return Path.Combine(cacheRoot, "model-previews-v1", name + ".png");
@@ -392,12 +392,26 @@ namespace Sakura.Unity
             camera.targetTexture = texture;
         }
 
+        // Skinned renderer bounds include room for future animation. Frame the PMX
+        // bind pose using only the mesh, including its world transform.
+        public static Bounds PreviewBounds(Renderer renderer)
+        {
+            if (!(renderer is SkinnedMeshRenderer skinned) || !skinned.sharedMesh ||
+                !renderer.GetComponentInParent<SakuraPmxModel>()) return renderer.bounds;
+            var b = skinned.sharedMesh.bounds;
+            var m = renderer.localToWorldMatrix;
+            var size = b.size;
+            Vector3 Extent(int row) => new Vector3(Mathf.Abs(m[row,0]), Mathf.Abs(m[row,1]), Mathf.Abs(m[row,2]));
+            return new Bounds(m.MultiplyPoint3x4(b.center), new Vector3(
+                Vector3.Dot(Extent(0), size), Vector3.Dot(Extent(1), size), Vector3.Dot(Extent(2), size)));
+        }
+
         private void FrameModel()
         {
             var renderers = previewModel.GetComponentsInChildren<Renderer>().Where(renderer => renderer.enabled).ToArray();
             if (renderers.Length == 0) throw new InvalidDataException("The model has no visible renderers.");
-            var bounds = renderers[0].bounds;
-            foreach (var renderer in renderers.Skip(1)) bounds.Encapsulate(renderer.bounds);
+            var bounds = PreviewBounds(renderers[0]);
+            foreach (var renderer in renderers.Skip(1)) bounds.Encapsulate(PreviewBounds(renderer));
             if (portrait && SakuraAvatarViewport.Live2DModelBounds(previewModel) is Bounds live2DBounds)
                 bounds = live2DBounds;
             Vector3 center = bounds.center;

@@ -31,6 +31,23 @@ namespace Sakura.Unity
                 if (!alive || controller == null || viewport.Expressions != controller) return;
                 try { action(); } catch (Exception error) { status.text = error.Message; }
             }
+            if (!mouthOnly)
+            {
+                var pack = new Foldout { text = "Share expressions", value = false };
+                owner.Insert(owner.IndexOf(rows), pack);
+                pack.Add(new Label("Copy your active expressions and strengths. Applying a pack replaces the current expression mix on a compatible avatar.") { style = { whiteSpace = WhiteSpace.Normal } });
+                pack.Add(new Button(() => Run(() =>
+                {
+                    UnityEngine.GUIUtility.systemCopyBuffer = SakuraAvatarExpressions.EncodeLook(controller.Entries);
+                    status.text = "Expression pack copied.";
+                })) { text = "Copy expression pack" });
+                pack.Add(new Button(() => Run(() =>
+                {
+                    int count = controller.ApplyLook(UnityEngine.GUIUtility.systemCopyBuffer);
+                    Render();
+                    status.text = $"Applied {count} expressions.";
+                })) { text = "Apply from clipboard" });
+            }
             void Record(string id, bool action, Label shortcut)
             {
                 StopRecording(); previousSuspend = controller.SuspendHotkeys;

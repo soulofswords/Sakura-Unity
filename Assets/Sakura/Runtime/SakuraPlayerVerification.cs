@@ -15,7 +15,7 @@ namespace Sakura.Unity
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Install()
         {
-            if (Environment.GetCommandLineArgs().Any(arg => arg is "--sakura-verify-recording" or "--sakura-verify" or "--sakura-verify-avatar-speech" or "--sakura-verify-compact"))
+            if (Environment.GetCommandLineArgs().Any(arg => arg is "--sakura-verify-layout" or "--sakura-verify-recording" or "--sakura-verify" or "--sakura-verify-avatar-speech" or "--sakura-verify-compact"))
                 new GameObject("Owned preview verification").AddComponent<SakuraPlayerVerification>();
             else if (Environment.GetCommandLineArgs().Contains("--sakura-frame-sample"))
                 new GameObject("Frame timing sampler").AddComponent<SakuraPlayerVerification>();
@@ -58,6 +58,53 @@ namespace Sakura.Unity
             while ((studio = FindFirstObjectByType<SakuraStudio>()) == null && Time.realtimeSinceStartup < deadline) yield return null;
             yield return null;
             if (studio == null) { report["error"] = "Studio did not start."; Finish(report, folder); yield break; }
+            if (Environment.GetCommandLineArgs().Contains("--sakura-verify-layout"))
+            {
+                var view = studio.GetComponent<SakuraAvatarViewport>();
+                var server = studio.GetComponent<SakuraBackend>();
+                var uiRoot = studio.GetComponent<UIDocument>().rootVisualElement;
+                var originalModel = PlayerPrefs.GetString("sakura-selected-model", "");
+                int originalWidth = Screen.width, originalHeight = Screen.height;
+                var log = Path.Combine(folder, "layout.txt");
+                File.WriteAllText(log, $"initial {originalWidth}x{originalHeight}\n");
+                Application.runInBackground = true;
+                deadline = Time.realtimeSinceStartup + 90;
+                while ((!server.Connected || view.Loading || !view.HasAvatar) && Time.realtimeSinceStartup < deadline) yield return null;
+                File.AppendAllText(log, $"start {view.LoadedFormat} {view.ImportedVoiceGender}\n");
+                var loadVrm = view.LoadModel(server.SourceFolder,"vrm/ArisuMaid.vrm");
+                while (!loadVrm.IsCompleted) yield return null;
+                File.AppendAllText(log, $"avatar {view.LoadedFormat} {view.ImportedVoiceGender} {view.LastImportError}\n");
+                var sections = SakuraInstances.IsVtuber
+                    ? new[] { "Character", "Camera", "Expressions & hotkeys", "Background", "Streaming & output", "Plugins", "Sakura Mobile", "Settings", "Collab" }
+                    : new[] { "Character", "Camera", "Voice & speech", "Model Settings", "Background", "Streaming & output", "Sakura Mobile", "Memory & privacy", "Settings", "Screen & games", "Companion lounge" };
+                foreach (var size in new[] { new Vector2Int(1248,870), new Vector2Int(940,620), new Vector2Int(780,560), new Vector2Int(460,740) })
+                {
+                    Screen.SetResolution(size.x,size.y,FullScreenMode.Windowed);
+                    yield return new WaitForSecondsRealtime(.85f);
+                    int number = 0;
+                    foreach (var section in sections)
+                    {
+                        number++;
+                        try { studio.ShowPanel(section); } catch(Exception ex) { File.AppendAllText(log, section+" "+ex+"\n"); continue; }
+                        yield return new WaitForSecondsRealtime(.4f);
+                        var pane = uiRoot.Q("companion-panel");
+                        var bar = uiRoot.Q("companion-statusbar");
+                        var bodyScroll = pane.Q<ScrollView>(className:"panel-scroll");
+                        var bounds = bodyScroll.contentViewport.worldBound;
+                        var overflow = bodyScroll.Query<Button>().ToList().Where(x=>x.worldBound.width>0 && x.GetFirstAncestorOfType<ScrollView>()==bodyScroll && (x.worldBound.xMax>bounds.xMax+2 || x.worldBound.xMin<bounds.xMin-2)).Select(x=>x.text).Take(5);
+                        File.AppendAllText(log,$"{Screen.width}x{Screen.height} {section} visible={bounds.width:F0}x{bounds.height:F0} overlap={pane.worldBound.Overlaps(bar.worldBound)} overflow={string.Join(",",overflow)}\n");
+                        if (section != "Sakura Mobile") yield return Shot(folder,$"{size.x}-{number:00}.png");
+                    }
+                }
+                if (originalModel.Length>0) PlayerPrefs.SetString("sakura-selected-model",originalModel);
+                else PlayerPrefs.DeleteKey("sakura-selected-model");
+                PlayerPrefs.Save();
+                Screen.SetResolution(originalWidth, originalHeight, FullScreenMode.Windowed);
+                yield return new WaitForSecondsRealtime(1);
+                File.AppendAllText(log,"done\n");
+                Application.Quit();
+                yield break;
+            }
             if (Environment.GetCommandLineArgs().Contains("--sakura-verify-recording"))
             {
                 var benchBackend = studio.GetComponent<SakuraBackend>();

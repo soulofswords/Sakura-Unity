@@ -17,6 +17,7 @@ namespace Sakura.Unity
     [Serializable] internal class BridgeIdentity { public int port; public int pid; public string token; }
     [Serializable] internal class BridgeFocus { public long handle; public long expires; }
     [Serializable] internal class ChatRequest { public string text; public bool defer_audio = true; public string surface; public string agent_task; }
+    [Serializable] internal class SpeechStartRequest { public string text; public bool first_sentence = true; }
     [Serializable] internal class ChatResponse { public string reply; public string speech_reply; public string error; }
     [Serializable] internal class ModelImportReply { public string[] models; public string error; public bool cancelled; }
     [Serializable] internal class ModeRequest { public string mode; public int revision; }
@@ -69,7 +70,7 @@ namespace Sakura.Unity
         public bool Busy { get; private set; }
         public bool AwaitingReply { get; private set; }
         public string Mode { get; private set; } = "Companion";
-        private int modeRevision;
+        private int modeRevision, acknowledgedRevision = -1;
         private int chatGeneration;
         private System.Threading.CancellationTokenSource chatLifetime = new System.Threading.CancellationTokenSource();
         private UnityWebRequest activeChat;
@@ -88,7 +89,7 @@ namespace Sakura.Unity
         private readonly ReconnectBackoff reconnect = new ReconnectBackoff();
         private bool everConnected, recovering, shuttingDown;
         private bool startupGreetingRequested;
-        private string pendingReply;
+        private (string text, bool wave) pendingReply;
         private readonly ConcurrentQueue<Action> pending = new ConcurrentQueue<Action>();
 
         private void Awake()
@@ -222,7 +223,12 @@ namespace Sakura.Unity
         {
             Task<string> stdout;
             string source = SourceFolder;
-            string snapshotPath = Path.Combine(Application.persistentDataPath, "catalog-snapshot-v1.json");
+            var snapshotRoot = Application.persistentDataPath;
+#if SAKURA_PREVIEW_VERIFY && UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "--sakura-verify-layout") >= 0)
+                snapshotRoot = Environment.GetEnvironmentVariable("SAKURA_VERIFY_OUTPUT") ?? Application.temporaryCachePath;
+#endif
+            string snapshotPath = Path.Combine(snapshotRoot, "catalog-snapshot-v1.json");
             Task<string> snapshot = null;
             if (!catalogSnapshotRead && !SakuraInstances.IsSecondary)
             {
@@ -231,14 +237,19 @@ namespace Sakura.Unity
             }
             var started = Stopwatch.GetTimestamp();
             var lastProgress = started;
+            string preview = null;
+            bool populated = false;
             try
             {
                 StatusChanged?.Invoke("Reading your existing model library…");
                 var command = Command(false);
-                command.Arguments += " --catalog-progress";
+                command.Arguments += snapshot != null ? " --catalog-progress --catalog-preview" : " --catalog-progress";
                 catalogProcess = new Process { StartInfo = command };
                 catalogProcess.ErrorDataReceived += (_, args) =>
                 {
+                    const string marker = "CATALOG_PREVIEW ";
+                    if (args.Data != null && args.Data.StartsWith(marker, StringComparison.Ordinal))
+                        Interlocked.Exchange(ref preview, args.Data.Substring(marker.Length));
                     if (args.Data == "CATALOG_PROGRESS")
                         Interlocked.Exchange(ref lastProgress, Stopwatch.GetTimestamp());
                 };
@@ -268,7 +279,24 @@ namespace Sakura.Unity
                         catch (IOException) { }
                     }
                     snapshot = null;
-                    if (cached?.Length > 0) CachedCatalogReceived?.Invoke(cached);
+                    if (cached?.Length > 0)
+                    {
+                        populated = true;
+                        CachedCatalogReceived?.Invoke(cached);
+                        UnityEngine.Debug.Log($"[Sakura] Cached library ready: {cached.Length} models in {(Stopwatch.GetTimestamp()-started)*1000/Stopwatch.Frequency} ms.");
+                    }
+                }
+                // Never replace a complete cached list with a partial scan or write a partial snapshot.
+                if (!populated && snapshot == null && Interlocked.Exchange(ref preview, null) is string page)
+                {
+                    CharacterEntry[] first = null;
+                    try { first = DecodeCatalog(page); } catch (IOException) { }
+                    if (first?.Length > 0)
+                    {
+                        populated = true;
+                        CachedCatalogReceived?.Invoke(first);
+                        UnityEngine.Debug.Log($"[Sakura] First library page ready in {(Stopwatch.GetTimestamp()-started)*1000/Stopwatch.Frequency} ms.");
+                    }
                 }
                 long last = Interlocked.Read(ref lastProgress);
                 long now = Stopwatch.GetTimestamp();
@@ -613,13 +641,14 @@ namespace Sakura.Unity
             });
         }
 
-        /// <summary>Shows the reply text only when its voice clip is ready to play.</summary>
+        /// <summary>Release a camera description or a chat greeting gesture at voice onset.</summary>
         public void ReleasePendingReply()
         {
-            string text = pendingReply;
-            pendingReply = null;
-            if (string.IsNullOrWhiteSpace(text)) return;
-            DeliverReply(text);
+            var (text, wave) = pendingReply;
+            pendingReply = default;
+            if (string.IsNullOrWhiteSpace(text) && !wave) return;
+            if (wave && Mode == "Companion") GetComponent<SakuraAvatarActions>()?.Gesture("greeting_wave");
+            if (!string.IsNullOrWhiteSpace(text)) DeliverReply(text);
             StatusChanged?.Invoke("Ready");
         }
 
@@ -628,11 +657,15 @@ namespace Sakura.Unity
             if (mode != "Companion" && mode != "VTuber" && mode != "Agent") throw new ArgumentException("Invalid mode.");
             if (VtuberEdition && mode != "VTuber") throw new InvalidOperationException("This is the standalone VTuber edition.");
             if (Mode != mode) { InterruptChat(); warmedVoice = null; }
-            Mode = mode; modeRevision++;
+            Mode = mode; int sentRevision = ++modeRevision;
             activeChat?.Abort();
             if (!Connected) return;
-            Api("/api/unity/mode", JsonUtility.ToJson(new ModeRequest { mode = mode, revision = modeRevision }), (json, error) =>
-            { if (error != null) StatusChanged?.Invoke(error); });
+            Api("/api/unity/mode", JsonUtility.ToJson(new ModeRequest { mode = mode, revision = sentRevision }), (json, error) =>
+            {
+                if (sentRevision != modeRevision) return;
+                if (error == null) acknowledgedRevision = sentRevision;
+                else StatusChanged?.Invoke(error);
+            });
         }
 
         public void Api(string route, string body, Action<string, string> completed)
@@ -766,16 +799,17 @@ namespace Sakura.Unity
                 StartCoroutine(ShowDesktopVisionHelp(++chatGeneration));
                 return true;
             }
-            bool greetingStarted = Mode == "Companion" && attachmentIds.Length == 0 && IsDirectGreeting(text)
-                && room != null && room.Gesture("greeting_wave");
+            UnityEngine.Debug.Log($"[Sakura] chat submitted dsp={UnityEngine.AudioSettings.dspTime:F3}");
+            bool waveWithReply = Mode == "Companion" && attachmentIds.Length == 0 && IsDirectGreeting(text);
+            pendingReply = default;
             SetAwaitingReply(true);
             Busy = true;
             StatusChanged?.Invoke("Starting AI for your reply…");
-            string mode = Mode; int revision = ++modeRevision;
+            string mode = Mode;
             int generation = ++chatGeneration;
             chatLifetime.Cancel(); chatLifetime.Dispose(); chatLifetime = new System.Threading.CancellationTokenSource();
             GetComponent<SakuraVoice>()?.StopSpeaking();
-            Api("/api/unity/mode", JsonUtility.ToJson(new ModeRequest { mode = mode, revision = revision }), (modeJson, modeError) =>
+            void OnModeReady(string modeJson, string modeError)
             {
                 if (mode != Mode || generation != chatGeneration) return;
                 if (modeError != null) { Busy = false; ChatError(modeError); return; }
@@ -783,11 +817,21 @@ namespace Sakura.Unity
                 {
                     if (mode != Mode || generation != chatGeneration) return;
                     if (error != null) { Busy = false; ChatError(error); return; }
-                    StartCoroutine(Chat(text, mode, generation, task, attachmentIds, greetingStarted));
+                    StartCoroutine(Chat(text, mode, generation, task, attachmentIds, waveWithReply));
                 }
                 if (mode == "Companion") PrepareVoiceServices(StartReply);
                 else Api("/api/unity/start-services", "{}", (_, error) => StartReply(error));
-            });
+            }
+            if (Connected && acknowledgedRevision == modeRevision) OnModeReady(null, null);
+            else
+            {
+                int revision = ++modeRevision;
+                Api("/api/unity/mode", JsonUtility.ToJson(new ModeRequest { mode = mode, revision = revision }), (data, error) =>
+                {
+                    if (error == null && revision == modeRevision) acknowledgedRevision = revision;
+                    OnModeReady(data, error);
+                });
+            }
             return true;
         }
 
@@ -832,7 +876,7 @@ namespace Sakura.Unity
                 catch (Newtonsoft.Json.JsonException) { completed?.Invoke(null, "The backend returned an invalid camera response."); yield break; }
                 string text = reply.Value<string>("reply");
                 if (string.IsNullOrWhiteSpace(text)) { completed?.Invoke(null, reply.Value<string>("error") ?? "The selected model returned no camera observation."); yield break; }
-                pendingReply = text;
+                pendingReply = (text, false);
                 ReplyDataReceived?.Invoke(reply);
                 string spoken = reply.Value<string>("speech_reply") ?? text;
                 Api("/api/tts/speak", JsonUtility.ToJson(new ChatRequest { text = spoken }), (json, error) =>
@@ -858,7 +902,7 @@ namespace Sakura.Unity
             chatLifetime.Cancel();
             CancelScreenReaction();
             activeChat?.Abort(); activeChat = null;
-            pendingReply = null;
+            pendingReply = default;
             SetAwaitingReply(false);
             Busy = false;
         }
@@ -1019,7 +1063,7 @@ namespace Sakura.Unity
             }
         }
 
-        private IEnumerator Chat(string text, string mode, int generation, string task, string[] attachmentIds, bool greetingStarted)
+        private IEnumerator Chat(string text, string mode, int generation, string task, string[] attachmentIds, bool waveWithReply)
         {
             Busy = true;
             StatusChanged?.Invoke("Preparing reply…");
@@ -1050,7 +1094,7 @@ namespace Sakura.Unity
                     payload["avatar_can_dance"] = canDance;
                     // Without these flags the backend never attaches avatar_motion to a reply.
                     bool canGesture = canDance && actions != null && actions.CanGesture;
-                    payload["avatar_can_greet"] = canGesture && !greetingStarted;
+                    payload["avatar_can_greet"] = canGesture && !waveWithReply;
                     payload["avatar_can_chest_tap"] = canGesture;
                     if (actions != null)
                     {
@@ -1103,11 +1147,22 @@ namespace Sakura.Unity
                     }
                     ChatAttachments.RemoveAll(item => Array.IndexOf(attachmentIds, (string)item["id"]) >= 0);
                     AttachmentsChanged?.Invoke();
-                    if (mode == "Companion") pendingReply = response.reply;
-                    else { DeliverReply(response.reply); StatusChanged?.Invoke("Ready"); }
+                    if (mode == "Companion")
+                    {
+                        // Keep the gesture with this reply until playback or text-only fallback.
+                        if ((string)reply["avatar_motion"] == "greeting_wave")
+                        {
+                            waveWithReply = true;
+                            reply.Remove("avatar_motion");
+                        }
+                        pendingReply = (null, waveWithReply);
+                    }
+                    DeliverReply(response.reply);
+                    UnityEngine.Debug.Log($"[Sakura] chat text ready dsp={UnityEngine.AudioSettings.dspTime:F3}");
+                    StatusChanged?.Invoke("Ready");
                     ReplyDataReceived?.Invoke(reply);
                     if (mode != "Companion") yield break;
-                    Api("/api/tts/speak", JsonUtility.ToJson(new ChatRequest { text = string.IsNullOrWhiteSpace(response.speech_reply) ? response.reply : response.speech_reply }), (json, error) =>
+                    Api("/api/tts/speak", JsonUtility.ToJson(new SpeechStartRequest { text = string.IsNullOrWhiteSpace(response.speech_reply) ? response.reply : response.speech_reply }), (json, error) =>
                     {
                         if (mode != Mode || generation != chatGeneration) return;
                         if (error != null) { UnityEngine.Debug.LogWarning("[Sakura] speech request failed: " + error); StatusChanged?.Invoke("Reply ready; speech unavailable: " + error); ReleasePendingReply(); return; }
@@ -1115,7 +1170,19 @@ namespace Sakura.Unity
                         {
                             var speech = Newtonsoft.Json.Linq.JObject.Parse(json);
                             var audio = speech.Value<string>("audio");
-                            if (ValidAudioPath(audio)) { UnityEngine.Debug.Log("[Sakura] speech response " + audio); PublishSpokenReply(audio, reply, speech); }
+                            if (ValidAudioPath(audio))
+                            {
+                                UnityEngine.Debug.Log("[Sakura] speech response " + audio);
+                                var voice = GetComponent<SakuraVoice>();
+                                string rest = speech.Value<string>("continuation");
+                                if (!string.IsNullOrEmpty(rest)) voice?.SetSpeechCaption(speech.Value<string>("first_text"));
+                                PublishSpokenReply(audio, reply, speech);
+                                if (!string.IsNullOrEmpty(rest) && voice != null && voice.isActiveAndEnabled)
+                                {
+                                    voice.QueueContinuation(rest, speech["performance"]?["key"]?.ToString(),
+                                        () => generation == chatGeneration && mode == Mode);
+                                }
+                            }
                             else { StatusChanged?.Invoke("Reply ready; speech unavailable: " + (speech.Value<string>("voice_notice") ?? "the voice service returned no audio.")); ReleasePendingReply(); }
                         }
                         catch (Exception) { UnityEngine.Debug.LogWarning("[Sakura] speech response unreadable: " + json); StatusChanged?.Invoke("Reply ready; invalid speech response."); ReleasePendingReply(); }
@@ -1130,7 +1197,8 @@ namespace Sakura.Unity
             string visualMood = performance?.Value<string>("emotion");
             if (string.IsNullOrEmpty(visualMood) || visualMood == "neutral") visualMood = reply.Value<string>("emotion");
             string mood = reply["avatar_expression"] != null ? null : visualMood ?? "neutral";
-            AudioReplyReceived?.Invoke(audio, mood);
+            if (AudioReplyReceived == null) ReleasePendingReply();
+            else AudioReplyReceived.Invoke(audio, mood);
         }
 
         public async System.Threading.Tasks.Task<string> ApplyModelSelection(Newtonsoft.Json.Linq.JObject reply, System.Threading.CancellationToken cancellation = default)

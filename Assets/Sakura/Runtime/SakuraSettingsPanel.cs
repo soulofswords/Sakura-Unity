@@ -443,8 +443,16 @@ namespace Sakura.Unity
                 var advanced = new Foldout { text = SakuraLocalization.L("settings.voice.adjust", "Voice adjustment"), value = false }; card.Add(advanced);
                 Field(advanced, SakuraLocalization.L("settings.voice.pitch", "Pitch"), "tts_pitch"); Field(advanced, SakuraLocalization.L("settings.voice.rate", "Rate"), "tts_rate");
                 card = Card(SakuraLocalization.L("settings.voice.rvcTitle", "RVC voice changer")); Field(card, SakuraLocalization.L("settings.voice.rvcModel", "RVC model"), "rvc_model"); Field(card, SakuraLocalization.L("settings.voice.rvcIndex", "RVC index"), "rvc_index"); Number(card, SakuraLocalization.L("settings.voice.rvcPitch", "RVC pitch"), "rvc_pitch", -24, 24);
-                var indexRate = new SakuraSlider(SakuraLocalization.L("settings.voice.rvcStrength", "RVC index strength"), 0, 1) { value = (float?)Value("rvc_index_rate") ?? .75f }; card.Add(indexRate);
-                indexRate.RegisterValueChangedCallback(evt => changes["rvc_index_rate"] = evt.newValue);
+                string strengthLabel = SakuraLocalization.L("settings.voice.rvcStrength", "RVC index strength");
+                var indexRate = new SakuraSlider(strengthLabel, 0, 1) { value = (float?)Value("rvc_index_rate") ?? .75f };
+                void ShowStrength(float rate) => indexRate.label = $"{strengthLabel}  {Mathf.RoundToInt(rate * 100)}%";
+                ShowStrength(indexRate.value);
+                card.Add(indexRate);
+                indexRate.RegisterValueChangedCallback(evt =>
+                {
+                    changes["rvc_index_rate"] = evt.newValue;
+                    ShowStrength(evt.newValue);
+                });
                 Text(SakuraLocalization.L("settings.voice.rvcDescription", "Choose an installed RVC voice in the Voice library or enter model and index paths from the Sakura voices folder."), "description", card);
                 if (backend.Mode == "VTuber")
                 {

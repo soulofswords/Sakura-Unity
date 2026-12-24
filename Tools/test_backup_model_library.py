@@ -92,6 +92,28 @@ class BackupTests(unittest.TestCase):
                 self.skipTest("symlinks unavailable")
             self.assertEqual(backup.build_manifest([("library", root)]), [])
 
+    @unittest.skipUnless(backup.os.name == "nt", "Windows directory junction")
+    def test_real_junction_excluded_from_backup_and_restore(self):
+        import _winapi
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            root = base / "library"
+            root.mkdir()
+            (root / "own.pmx").write_bytes(b"model")
+            external = base / "other"
+            external.mkdir()
+            (external / "outside.pmx").write_bytes(b"other")
+            link = root / "redirect"
+            _winapi.CreateJunction(str(external), str(link))
+            try:
+                self.assertTrue((link / "outside.pmx").is_file())
+                entries = backup.build_manifest([("models", root)])
+                self.assertEqual([e["path"] for e in entries], ["models/own.pmx"])
+                with self.assertRaises(ValueError):
+                    backup.safe_restore_path(root, "redirect/new.pmx")
+            finally:
+                link.rmdir()
+
     def test_manifest_excludes_linked_directories_on_windows(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

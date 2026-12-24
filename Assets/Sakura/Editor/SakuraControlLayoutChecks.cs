@@ -39,9 +39,11 @@ namespace Sakura.Unity.Editor
             panel.Add(new Toggle { name = "text-toggle", text = "Keep my settings when reinstalling", value = true });
             panel.Add(new Toggle("Spoken stop / wait during playback · use headphones") { name = "label-toggle" });
             panel.Add(new SakuraSlider("Color strength", 0, 100) { name = "number-slider", value = 50, showInputField = true });
+            panel.Add(new SakuraSliderInt("Send rate", 1, 60) { name = "rate-slider", value = 30, showInputField = true });
+            panel.Add(new SakuraSlider("RVC index strength  75%", 0, 1) { name = "voice-slider", value = .75f });
             var size = new VisualElement(); size.AddToClassList("size-row"); panel.Add(size);
             var label = new Label("Size"); label.AddToClassList("size-label"); size.Add(label);
-            size.Add(new SakuraSlider(40, 180, centeredThumb: true) { name = "size-slider", value = 169 });
+            size.Add(new SakuraSlider(40, 180) { name = "size-slider", value = 169 });
             var percent = new Label("169%"); percent.AddToClassList("size-value"); size.Add(percent);
             var fold = new Foldout { text = "Voice adjustment", value = true }; panel.Add(fold);
             fold.Add(new Label("Expanded content"));
@@ -82,11 +84,11 @@ namespace Sakura.Unity.Editor
                 var labelled = root.Q<Toggle>("label-toggle");
                 Require(labelled.labelElement.worldBound.width > 180 && labelled.worldBound.height < 80,
                     "Constructor-label checkbox collapsed: " + labelled.labelElement.worldBound);
-                foreach (var name in new[] { "number-slider", "size-slider" })
+                foreach (var name in new[] { "number-slider", "size-slider", "rate-slider", "voice-slider" })
                 {
-                    var slider = root.Q<SakuraSlider>(name);
+                    var slider = root.Q(name);
                     var tracker = slider.Q(className: "unity-base-slider__tracker");
-                    var thumb = slider.Q(className: name == "size-slider" ? "sakura-slider-thumb" : "unity-base-slider__dragger");
+                    var thumb = slider.Q(className: "sakura-slider-thumb");
                     Require(tracker != null && tracker.worldBound.width >= 120,
                         name + " track is too short: " + tracker?.worldBound);
                     Require(thumb != null && Mathf.Abs(thumb.worldBound.center.y - tracker.worldBound.center.y) <= 1,
@@ -95,14 +97,24 @@ namespace Sakura.Unity.Editor
                         name + " track is distorted: " + tracker.worldBound);
                     RequireFlatTrack(tracker, name + " track");
                     RequireFlatTrack(slider.Q(className: "sakura-slider-fill"), name + " fill");
+                    Require(Mathf.Abs(thumb.worldBound.center.x - slider.Q(className: "sakura-slider-fill").worldBound.xMax) <= 1,
+                        name + " thumb does not meet the fill.");
                     if (name == "size-slider")
                     {
                         var fill = slider.Q(className: "sakura-slider-fill");
-                        Require(Mathf.Abs(thumb.worldBound.center.x - fill.worldBound.xMax) <= 1, "Size thumb is off the fill edge.");
-                        slider.SetValueWithoutNotify(110);
+                        Require(Mathf.Abs(root.Q(className: "size-label").worldBound.center.y - tracker.worldBound.center.y) <= 2,
+                            "Size label and track are misaligned " + root.Q(className: "size-label").worldBound + " vs " + tracker.worldBound);
+                        ((SakuraSlider)slider).SetValueWithoutNotify(110);
                         Require(Mathf.Abs(fill.style.width.value.value - 50f) < .01f, "Size fill does not follow programmatic zoom.");
                     }
                 }
+                var rate = root.Q<SakuraSliderInt>("rate-slider");
+                var entry = rate.Q(className: "unity-base-slider__text-field");
+                Require(entry != null && entry.worldBound.height <= 32 && entry.worldBound.width >= 48,
+                    "VMC number field has incorrect dimensions: " + entry?.worldBound);
+                rate.SetValueWithoutNotify(60);
+                Require(Mathf.Abs(rate.Q(className: "sakura-slider-fill").style.width.value.value - 100) < .01f,
+                    "VMC send rate did not fill at maximum.");
                 var catalog = root.Q<ScrollView>("catalog-scroll");
                 var scrollbar = catalog.horizontalScroller;
                 Require(scrollbar.highValue > 0, "Character strip should scroll horizontally.");

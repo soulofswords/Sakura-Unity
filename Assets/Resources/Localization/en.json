@@ -1,4 +1,6 @@
 {
+  "studio.lounge.desktop": "Computer use",
+  "studio.lounge.desktopHint": "Describe what Sakura should do on this PC, then start the task.",
   "settings.startup.title": "Windows startup",
   "settings.startup.run": "Open Sakura when I sign in",
   "settings.startup.resume": "Sakura opens in Companion with your saved AI provider and model.",

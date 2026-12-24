@@ -66,6 +66,13 @@ namespace Sakura.Unity
         public string Status { get; private set; } = "Tracking off";
         public long DetectedFaces { get; private set; }
         public long ReceivedFrames { get; private set; }
+        public static bool HasMotionSample(JObject frame, float age, bool pose, bool hands)
+        {
+            if (frame == null || age >= .6f) return false;
+            return frame["face"] is JObject face && face.Count > 0
+                || pose && (frame["pose"] as JObject)?["landmarks"] is JArray points && points.Count > 0
+                || hands && frame.Value<bool?>("handTrackingEnabled") != false && frame["hands"] is JArray tracked && tracked.Count > 0;
+        }
         public bool FaceDetected => Source != InputSource.Off && Source != InputSource.Cursor && sample?["face"] is JObject && Time.unscaledTime - lastFrame < .6f;
         public string PhoneInfo { get; private set; } = "Phone link has not been read.";
         public bool CameraActive => camera != null && camera.isPlaying;
@@ -366,9 +373,12 @@ namespace Sakura.Unity
             if (rig != null)
             {
                 bool active = Source != InputSource.Off && (Source != InputSource.Phone || (phoneTrackingEnabled && FaceDetected));
-                if (rig.Active && !active && Source == InputSource.Phone) rig.ResetTracking(preserveCalibration: phoneTrackingEnabled);
+                var idle = viewport.Idle;
+                if (active && idle != null && idle.Companion && Source != InputSource.Cursor && Source != InputSource.Phone)
+                    active = HasMotionSample(sample, Time.unscaledTime - lastFrame, Pose, Hands);
+                if (rig.Active && !active) rig.ResetTracking(preserveCalibration: Source == InputSource.Phone ? phoneTrackingEnabled : Source != InputSource.Off);
                 rig.Active = active;
-                if (viewport.Idle != null) viewport.Idle.MotionOwned = rig.Active || GetComponent<SakuraAvatarActions>()?.Active == true;
+                if (idle != null) idle.MotionOwned = rig.Active || GetComponent<SakuraAvatarActions>()?.Active == true;
             }
             if (Source != InputSource.Phone) PollPhoneCommands();
             if (Source == InputSource.Off) return;

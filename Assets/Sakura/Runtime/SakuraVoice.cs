@@ -182,7 +182,7 @@ namespace Sakura.Unity
                 microphoneStartedAt = Time.realtimeSinceStartup; readFrame = 0; microphoneHasSamples = false;
                 captureInterruptOnly = BargeInEnabled && (Speaking || Backend.Busy);
                 captureOutput = Output; bargeInHadPlayback = Speaking;
-                gate = new SpeechGate(microphone.frequency, SpeechThreshold, .3f, .65f, 15f);
+                gate = new SpeechGate(microphone.frequency, SpeechThreshold, .3f, .45f, 15f, .65f);
                 if (!captureInterruptOnly) { bargeIn.Reset(); bargeInTriggered = false; Unduck(); }
                 heldSpeech.Clear();
                 SetStatus(pushToTalk ? (dictation ? "Dictating · release to keep the text as a draft" : "Microphone ON · speak, then release") : ListeningText());
@@ -488,20 +488,33 @@ namespace Sakura.Unity
                     Debug.LogWarning("[Sakura] speech download failed: " + (error ?? "empty audio"));
                     SetStatus("Voice playback failed: " + (error ?? "empty audio"));
                     if (releasePendingReply) Backend?.ReleasePendingReply();
-                    resumeAt = Time.realtimeSinceStartup + .65f; return;
+                    playbackGeneration++; resumeAt = Time.realtimeSinceStartup + .65f; return;
                 }
-                if (speaker == null) { Debug.LogWarning("[Sakura] speech audio source is missing."); Destroy(clip); return; }
-                Debug.Log("[Sakura] speech playing " + clip.length.ToString("0.00") + "s " + clip.frequency + "Hz, listener volume " + AudioListener.volume + " mute " + AudioListener.pause);
-                speaker.clip = clip;
-                if (releasePendingReply) Backend?.ReleasePendingReply();
-                speaker.Play(); echoGuard.Remember(text, Time.realtimeSinceStartup);
-                if (mood != null) ApplySpeechFace(mood, playback);
-                captionPages = SplitCaption(text);
-                if (BargeInEnabled && Companion) resumeAt = 0;
-                playbackRmsUnavailable = false;
-                bargeIn.Reset(); bargeInTriggered = false;
-                StartCoroutine(CompletePlayback(playback));
+                if (speaker == null)
+                {
+                    playbackGeneration++; Debug.LogWarning("[Sakura] speech audio source is missing.");
+                    Destroy(clip);
+                    if (releasePendingReply) Backend?.ReleasePendingReply();
+                    return;
+                }
+                StartClip(clip, text, playback, releasePendingReply, mood);
             });
+        }
+
+        private void StartClip(AudioClip clip, string text, int playback, bool releasePendingReply, string mood)
+        {
+            Debug.Log("[Sakura] speech playing " + clip.length.ToString("0.00") + "s " + clip.frequency + "Hz, listener volume " + AudioListener.volume + " mute " + AudioListener.pause);
+            speaker.clip = clip;
+            speaker.Play();
+            Debug.Log($"[Sakura] playback started frame={Time.frameCount} dsp={AudioSettings.dspTime:F3}");
+            echoGuard.Remember(text, Time.realtimeSinceStartup);
+            if (releasePendingReply) Backend?.ReleasePendingReply();
+            if (mood != null) ApplySpeechFace(mood, playback);
+            captionPages = SplitCaption(text);
+            if (BargeInEnabled && Companion) resumeAt = 0;
+            playbackRmsUnavailable = false;
+            bargeIn.Reset(); bargeInTriggered = false;
+            StartCoroutine(CompletePlayback(playback));
         }
 
         private void ApplySpeechFace(string mood, int playback)
@@ -523,11 +536,64 @@ namespace Sakura.Unity
             });
         }
 
+        private int finishedPlayback = -1;
+
+        internal void QueueContinuation(string text, string emotion, Func<bool> current)
+            => StartCoroutine(ContinueSpeech(playbackGeneration, text, emotion, current));
+
+        private IEnumerator ContinueSpeech(int playback, string text, string emotion, Func<bool> current)
+        {
+            bool Active() => this != null && playback == playbackGeneration && Companion && isActiveAndEnabled && current();
+            while (Active() && !string.IsNullOrWhiteSpace(text))
+            {
+                // Fetch one phrase ahead. No file/network work at the playback boundary.
+                var body = new Newtonsoft.Json.Linq.JObject { ["text"] = text, ["emotion"] = emotion, ["first_sentence"] = true };
+                bool done = false;
+                AudioClip next = null;
+                string caption = text, rest = null;
+                Backend.Api("/api/tts/speak", body.ToString(), (json, error) =>
+                {
+                    if (!Active()) return;
+                    if (error != null || string.IsNullOrEmpty(json)) { done = true; return; }
+                    try
+                    {
+                        var data = Newtonsoft.Json.Linq.JObject.Parse(json);
+                        string audio = (string)data["audio"];
+                        rest = (string)data["continuation"];
+                        caption = (string)data["first_text"] ?? text;
+                        if (!SakuraBackend.ValidAudioPath(audio) || (rest != null && rest.Length >= text.Length))
+                        { done = true; return; }
+                        Backend.DownloadAudio(audio, (clip, failure) =>
+                        {
+                            if (Active() && failure == null) next = clip;
+                            else if (clip != null) Destroy(clip);
+                            done = true;
+                        });
+                    }
+                    catch (Newtonsoft.Json.JsonException) { done = true; }
+                });
+                try
+                {
+                    while (Active() && !done) yield return null;
+                    if (!Active()) yield break;
+                    if (next == null) { SetStatus("Remaining speech unavailable. The full reply is in chat."); yield break; }
+                    while (Active() && finishedPlayback != playback) yield return null;
+                    if (!Active() || speaker == null) yield break;
+                    finishedPlayback = -1;
+                    StartClip(next, caption, playback, false, null);
+                    next = null;
+                    text = rest;
+                }
+                finally { if (next != null) Destroy(next); }
+            }
+        }
+
         private IEnumerator CompletePlayback(int playback)
         {
             SetStatus(Listening ? ListeningText() : "Sakura speaking · microphone OFF");
             while (speaker != null && speaker.isPlaying && playback == playbackGeneration) yield return null;
             if (playback != playbackGeneration) yield break;
+            finishedPlayback = playback;
             echoGuard.Finish(Time.realtimeSinceStartup); ReleasePlayback(); Unduck();
             if (!Speaking && !recognizing && (gate == null || !gate.Active)) { bargeInTriggered = false; bargeIn.Reset(); }
             if (!bargeInTriggered) resumeAt = Time.realtimeSinceStartup + .65f;
@@ -762,15 +828,17 @@ namespace Sakura.Unity
 
         public sealed class SpeechGate
         {
-            private readonly int preRoll, minimum, silence, maximum;
+            private readonly int preRoll, minimum, silence, maximum, longSilence, longSpeech;
             private readonly float threshold;
             private readonly List<float> segment = new List<float>();
             private int voiced, quiet;
             private bool active;
             public bool Active => active;
-            public SpeechGate(int rate, float threshold, float minimumSeconds, float silenceSeconds, float maximumSeconds)
+            public SpeechGate(int rate, float threshold, float minimumSeconds, float silenceSeconds, float maximumSeconds, float? longSilenceSeconds = null)
             {
                 this.threshold = threshold; preRoll = rate * 3 / 10;
+                longSpeech = 3 * rate;
+                longSilence = (int)(rate * (longSilenceSeconds ?? silenceSeconds));
                 minimum = (int)(rate * minimumSeconds); silence = (int)(rate * silenceSeconds); maximum = (int)(rate * maximumSeconds);
             }
             public bool Push(float[] block) => Push(block, Rms(block));
@@ -785,7 +853,7 @@ namespace Sakura.Unity
                 }
                 active = true; segment.AddRange(block);
                 if (speech) { voiced += block.Length; quiet = 0; } else quiet += block.Length;
-                if (quiet < silence && segment.Count < maximum) return false;
+                if (quiet < (voiced >= longSpeech ? longSilence : silence) && segment.Count < maximum) return false;
                 if (voiced >= minimum) return true;
                 segment.Clear(); voiced = 0; quiet = 0; active = false; return false;
             }

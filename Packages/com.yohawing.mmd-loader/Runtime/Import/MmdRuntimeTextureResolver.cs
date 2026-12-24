@@ -376,8 +376,11 @@ namespace Mmd.UnityIntegration
 
             try
             {
-                byte[] bytes = MmdTextureDecodeBudget.Default.ReadFileBytes(resolvedPath);
-                texture = LoadTextureBytes(bytes, extension, Path.GetFileNameWithoutExtension(resolvedPath));
+                string textureName = Path.GetFileNameWithoutExtension(resolvedPath);
+                if (prepared != null && prepared.TryGetValue(resolvedPath, out var image))
+                    texture = MmdPngDecoder.CreateTexture(image, textureName);
+                else
+                    texture = LoadTextureBytes(MmdTextureDecodeBudget.Default.ReadFileBytes(resolvedPath), extension, textureName);
             }
             catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException)
             {
@@ -530,6 +533,45 @@ namespace Mmd.UnityIntegration
                 MmdTextureUsage.Toon => "toon",
                 _ => "unknown"
             };
+        }
+
+        // Scoped to one synchronous factory call on Unity's thread. No persistent model cache.
+        [ThreadStatic] private static Dictionary<string, (int width, int height, Color32[] pixels)>? prepared;
+
+        public static async System.Threading.Tasks.Task<MmdUnityModelInstance> WithPreparedPngs(
+            string path, string[] references, Func<MmdUnityModelInstance> create, System.Threading.CancellationToken token)
+        {
+            var source = MmdUnityModelSourceContext.FromOptionalPath(path);
+            if (source == null) return create();
+            var batch = await System.Threading.Tasks.Task.Run(() =>
+            {
+                var images = new Dictionary<string, (int width, int height, Color32[] pixels)>();
+                long remaining = 32L * 1024 * 1024; // 128 MiB of decoded RGBA
+                foreach (var reference in references)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (remaining <= 0 || images.Count >= 64) break;
+                    if (string.IsNullOrEmpty(reference) || !reference.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) continue;
+                    try
+                    {
+                        if (!TryResolveLocalTexturePath(source, reference, out var file, out _, out _) || images.ContainsKey(file)) continue;
+                        var budget = MmdTextureDecodeBudget.Default;
+                        var image = MmdPngDecoder.DecodePixels(budget.ReadFileBytes(file), budget, remaining, token);
+                        images.Add(file, image);
+                        remaining -= image.pixels.Length;
+                    }
+                    catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException || e is NotSupportedException || e is InvalidDataException)
+                    {
+                        // The ordinary resolver handles unsupported or missing textures and reports diagnostics.
+                    }
+                }
+                return images;
+            }, token);
+            token.ThrowIfCancellationRequested();
+            var previous = prepared;
+            prepared = batch;
+            try { return create(); }
+            finally { prepared = previous; batch.Clear(); }
         }
 
         private static bool TryResolveLocalTexturePath(

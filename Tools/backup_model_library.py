@@ -16,6 +16,7 @@ import os
 import re
 import secrets
 import shutil
+import stat as file_stat
 import sys
 import tempfile
 import threading
@@ -82,7 +83,13 @@ def safe_relative(value: str) -> str:
 
 def build_manifest(roots):
     def linked(path):
-        return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
+        if path.is_symlink():
+            return True
+        if hasattr(path, "is_junction"):
+            return path.is_junction()
+        # Python 3.11 os.walk follows Windows junctions even with followlinks=False.
+        return (os.name == "nt" and
+                getattr(path.lstat(), "st_reparse_tag", 0) == file_stat.IO_REPARSE_TAG_MOUNT_POINT)
 
     entries = []
     for label, root_value in roots:

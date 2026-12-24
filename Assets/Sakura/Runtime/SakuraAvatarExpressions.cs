@@ -292,6 +292,59 @@ namespace Sakura.Unity
             if (float.IsNaN(value) || float.IsInfinity(value)) throw new ArgumentException("Strength must be finite.");
             Find(id).Strength = Mathf.Clamp01(value); Save();
         }
+        // Packs refer only to existing expression IDs. No scripts, paths to load, or shortcut changes.
+        static bool Shareable(Entry entry) => !entry.Id.StartsWith("motion:", StringComparison.Ordinal)
+            && !entry.Id.StartsWith("parameter:", StringComparison.Ordinal);
+
+        public static string EncodeLook(IEnumerable<Entry> source)
+        {
+            var weights = new JObject();
+            foreach (var entry in source.Where(e => e.Active && Shareable(e)))
+                weights.Add(entry.Id, entry.Strength);
+            if (weights.Count == 0) throw new ArgumentException("Turn on an expression first.");
+            var json = new JObject { ["sakuraLook"] = 1, ["weights"] = weights }.ToString(Newtonsoft.Json.Formatting.None);
+            if (weights.Count > 128 || json.Length > 32768) throw new ArgumentException("Too many expressions to share.");
+            return json;
+        }
+
+        public static Dictionary<Entry, float> DecodeLook(string json, IEnumerable<Entry> available)
+        {
+            const string invalid = "Paste a valid Sakura expression pack.";
+            if (string.IsNullOrWhiteSpace(json) || json.Length > 32768) throw new ArgumentException(invalid);
+            JObject data;
+            try { data = JObject.Parse(json, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error }); }
+            catch (Newtonsoft.Json.JsonException) { throw new ArgumentException(invalid); }
+            if (data.Count != 2 || data["sakuraLook"]?.Type != JTokenType.Integer || data["sakuraLook"].ToString() != "1"
+                || !(data["weights"] is JObject weights) || weights.Count < 1 || weights.Count > 128)
+                throw new ArgumentException(invalid);
+            var result = new Dictionary<Entry, float>();
+            foreach (var pair in weights.Properties())
+            {
+                var entry = available.FirstOrDefault(e => Shareable(e) && e.Id == pair.Name);
+                if (entry == null) throw new ArgumentException("This pack needs expressions missing from this avatar.");
+                if (pair.Value.Type != JTokenType.Float && pair.Value.Type != JTokenType.Integer) throw new ArgumentException(invalid);
+                if (!float.TryParse(pair.Value.ToString(Newtonsoft.Json.Formatting.None), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var strength)
+                    || !(strength >= 0 && strength <= 1)) throw new ArgumentException(invalid);
+                result.Add(entry, strength);
+            }
+            return result;
+        }
+
+        public int ApplyLook(string json)
+        {
+            var weights = DecodeLook(json, entries);
+            foreach (var entry in entries.Where(Shareable))
+            {
+                entry.PreviewUntil = 0;
+                entry.Active = weights.TryGetValue(entry, out float strength);
+                if (entry.Active) entry.Strength = strength;
+            }
+            StopReplyMood();
+            ApplyNow();
+            Save();
+            return weights.Count;
+        }
+
         public void SetActive(string id, bool active) { var entry = Find(id); entry.Active = active; entry.PreviewUntil = 0; Changed?.Invoke(); }
         public void Preview(string id, float seconds = 1.5f) { Find(id).PreviewUntil = Time.unscaledTime + Mathf.Clamp(seconds, .01f, 10); Changed?.Invoke(); }
         public void Clear() { StopReplyMood(); foreach (var entry in entries) { entry.Active = false; entry.PreviewUntil = 0; } ApplyNow(); Changed?.Invoke(); }
