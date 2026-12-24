@@ -177,25 +177,34 @@ namespace Sakura.Unity
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
             for(int attempt = 0; attempt < 60 && handle == IntPtr.Zero; attempt++) { handle = FindPlayerWindow(); yield return null; }
             if(handle != IntPtr.Zero)
-            {
-                ApplyBorderless();
-                RestoreWorkspacePlacement();
-                if (WorkspacePinned) SetTopmost(true);
-                RefreshTransparency();
-                if (startupChooser) SetStartupChooser(true);
-            }
+                RestoreAndActivateWindow();
 #else
             yield break;
 #endif
         }
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+        void RestoreAndActivateWindow()
+        {
+            ApplyBorderless();
+            RestoreWorkspacePlacement();
+            ShowWindow(handle, 9);
+            SetForegroundWindow(handle);
+            if (WorkspacePinned) SetTopmost(true);
+            RefreshTransparency();
+            if (startupChooser) SetStartupChooser(true);
+        }
+
         // Unity can replace its splash window with the player window after the
         // first frames, and maximizing can restore the native caption. Keep the
         // native frame removed so the in-app header is the only title bar.
         void MaintainWindowFrame()
         {
             if (quitting) return;
-            if (handle == IntPtr.Zero || !IsPlayerWindow(handle)) handle = FindPlayerWindow();
+            if (handle == IntPtr.Zero || !IsPlayerWindow(handle))
+            {
+                handle = FindPlayerWindow();
+                if (handle != IntPtr.Zero) RestoreAndActivateWindow();
+            }
             if (handle == IntPtr.Zero) return;
             long style = GetStyle(handle, -16).ToInt64();
             if (handle != styledHandle || (style & 0x00C00000L) != 0) ApplyBorderless();

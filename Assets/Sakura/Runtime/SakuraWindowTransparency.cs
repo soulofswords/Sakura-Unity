@@ -190,6 +190,8 @@ namespace Sakura.Unity
                 ["windowed"] = Screen.fullScreenMode == FullScreenMode.Windowed, ["editor"] = Application.isEditor };
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
             state["dwmCompositionEnabled"] = DwmEnabled(); state["windowFound"] = IsPlayerWindow(handle);
+            state["windowVisible"] = IsPlayerWindow(handle) && IsWindowVisible(handle);
+            state["foreground"] = IsPlayerWindow(handle) && GetForegroundWindow() == handle;
             if (IsPlayerWindow(handle) && GetWindowRect(handle, out var bounds)) state["bounds"] = new JObject { ["left"] = bounds.left, ["top"] = bounds.top, ["width"] = bounds.right - bounds.left, ["height"] = bounds.bottom - bounds.top };
 #endif
             return state;

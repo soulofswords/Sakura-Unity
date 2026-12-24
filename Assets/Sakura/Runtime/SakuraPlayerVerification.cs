@@ -15,7 +15,7 @@ namespace Sakura.Unity
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Install()
         {
-            if (Environment.GetCommandLineArgs().Any(arg => arg is "--sakura-verify-layout" or "--sakura-verify-recording" or "--sakura-verify" or "--sakura-verify-avatar-speech" or "--sakura-verify-compact"))
+            if (Environment.GetCommandLineArgs().Any(arg => arg is "--sakura-verify-layout" or "--sakura-verify-recording" or "--sakura-verify" or "--sakura-verify-avatar-speech" or "--sakura-verify-compact" or "--sakura-verify-launch-focus"))
                 new GameObject("Owned preview verification").AddComponent<SakuraPlayerVerification>();
             else if (Environment.GetCommandLineArgs().Contains("--sakura-frame-sample"))
                 new GameObject("Frame timing sampler").AddComponent<SakuraPlayerVerification>();
@@ -24,6 +24,25 @@ namespace Sakura.Unity
         {
             string folder = Environment.GetEnvironmentVariable("SAKURA_VERIFY_OUTPUT") ?? @"G:\AI assistant sakura\Unity-Verification";
             Directory.CreateDirectory(folder);
+            if (Environment.GetCommandLineArgs().Contains("--sakura-verify-launch-focus"))
+            {
+                yield return new WaitForSecondsRealtime(2);
+                var launchWindow = FindFirstObjectByType<SakuraWindow>();
+                var state = launchWindow?.NativeWindowState();
+                bool found = state?.Value<bool?>("windowFound") == true;
+                bool visible = state?.Value<bool?>("windowVisible") == true;
+                bool foreground = state?.Value<bool?>("foreground") == true;
+                var launchReport = new JObject
+                {
+                    ["windowFound"] = found,
+                    ["windowVisible"] = visible,
+                    ["foreground"] = foreground,
+                    ["passed"] = found && visible && foreground
+                };
+                File.WriteAllText(Path.Combine(folder, "window-launch-focus.json"), launchReport.ToString());
+                Application.Quit(found && visible && foreground ? 0 : 1);
+                yield break;
+            }
             if (Environment.GetCommandLineArgs().Contains("--sakura-frame-sample"))
             {
                 yield return new WaitForSecondsRealtime(25);

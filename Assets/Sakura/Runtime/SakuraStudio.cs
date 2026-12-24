@@ -219,7 +219,7 @@ namespace Sakura.Unity
             // mode, so it opens straight into the VTuber studio. Verification
             // builds skip both so automated checks still enter the Studio directly.
             string[] arguments = Environment.GetCommandLineArgs();
-            bool verification = arguments.Any(argument => argument == "--sakura-verify" || argument == "--sakura-verify-hold");
+            bool verification = arguments.Any(argument => argument == "--sakura-verify" || argument == "--sakura-verify-hold" || argument == "--sakura-verify-launch-focus");
             bool windowsStartup = arguments.Contains(SakuraWindow.WindowsStartupArgument);
             string resumeMode = ResumeMode(PlayerPrefs.GetString(LastWorkingMode, ""), windowsStartup);
             setupCompleted = resumeMode != null;
