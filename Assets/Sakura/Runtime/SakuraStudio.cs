@@ -212,7 +212,7 @@ namespace Sakura.Unity
             if (vtuberEdition) SwitchMode("VTuber");
             string startupModel = PlayerPrefs.GetString("sakura-selected-model", "");
             if (!SakuraInstances.IsSecondary && !string.IsNullOrWhiteSpace(startupModel))
-                _ = viewport.LoadModel(backend.SourceFolder, SakuraAvatarViewport.RestoreCharacterReference(backend.SourceFolder, startupModel));
+                _ = LoadStartupModelAsync(startupModel);
             backend.RefreshCatalog();
             // The Companion player starts with the same three-way chooser as the
             // desktop launcher. The standalone VTuber edition is already a single
@@ -2680,6 +2680,29 @@ namespace Sakura.Unity
             backend.ReplyDataReceived -= ApplyAvatarReply;
             if (tracking != null) tracking.PhoneModelRequested -= OpenPhoneModelPicker;
             if (voice != null) { voice.TranscriptReceived -= ReceiveUserMessage; voice.DictationReceived -= ReceiveDictation; voice.StatusChanged -= SetStatus; voice.ListeningChanged -= UpdateMicrophone; }
+        }
+
+        private async Task LoadStartupModelAsync(string startupModel)
+        {
+            if (viewport == null || backend == null) return;
+            try
+            {
+                await viewport.LoadModel(backend.SourceFolder, SakuraAvatarViewport.RestoreCharacterReference(backend.SourceFolder, startupModel));
+            }
+            catch (Exception error) when (error is System.IO.DirectoryNotFoundException || error is System.IO.FileNotFoundException)
+            {
+                Debug.LogWarning($"[Sakura] Clearing unavailable startup model '{startupModel}': {error.Message}");
+                PlayerPrefs.SetString("sakura-selected-model", "");
+                PlayerPrefs.Save();
+                SetStatus("Saved model was unavailable; choose a model from Models.");
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception error)
+            {
+                Debug.LogWarning($"[Sakura] Startup model load failed for '{startupModel}': {error.Message}");
+            }
         }
     }
 }
