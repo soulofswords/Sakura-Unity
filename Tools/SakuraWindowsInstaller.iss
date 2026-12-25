@@ -15,6 +15,16 @@
 #define Product "Sakura " + Edition
 #define Executable Product + ".exe"
 
+#define Launcher Product + " Launcher.exe"
+#define Compiler GetEnv("SystemRoot") + "\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+#define LaunchFile Payload + "\..\" + Launcher
+#if Exec(Compiler, '/nologo /target:winexe /define:' + Edition + ' /win32icon:"' + Payload + '\Sakura\launcher\' + IconFile + '" /out:"' + LaunchFile + '" "' + SourcePath + '\SakuraLaunch.cs"', SourcePath, 1, SW_HIDE) != 0
+  #error Failed to compile Sakura launcher
+#endif
+#define DataDir Product + "_Data"
+#define InfoHash GetSHA256OfFile(Payload + "\" + DataDir + "\app.info")
+#define BootHash GetSHA256OfFile(Payload + "\" + DataDir + "\boot.config")
+
 [Setup]
 AppId={#EditionId}
 AppName={#Product}
@@ -36,7 +46,8 @@ Compression={#Comp}
 SolidCompression=yes
 
 [Files]
-Source: "{#Payload}\*"; DestDir: "{app}"; Excludes: "\Sakura\settings.json"; Flags: ignoreversion recursesubdirs
+Source: "{#LaunchFile}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Payload}\*"; DestDir: "{app}"; Excludes: "\Sakura\settings.json,\Sakura\__pycache__\*"; Flags: ignoreversion recursesubdirs
 Source: "{#Payload}\Sakura\settings.json"; DestDir: "{app}\Sakura"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "..\Packages\com.vrmc.vrm\LICENSE.txt"; DestDir: "{app}\Licenses"; DestName: "UniVRM.txt"
 Source: "..\Packages\com.vrmc.gltf\LICENSE.md"; DestDir: "{app}\Licenses"; DestName: "UniGLTF.md"
@@ -54,13 +65,25 @@ Name: "{app}\Sakura\models\live2d"
 Name: "desktopicon"; Description: "Create a desktop shortcut"
 
 [Icons]
-Name: "{userprograms}\{#Product}"; Filename: "{app}\{#Executable}"; WorkingDir: "{app}"; IconFilename: "{app}\{#Executable}"; Comment: "Open {#Product}"
-Name: "{userdesktop}\{#Product}"; Filename: "{app}\{#Executable}"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{userprograms}\{#Product}"; Filename: "{app}\{#Launcher}"; WorkingDir: "{app}"; IconFilename: "{app}\{#Executable}"; Comment: "Open {#Product}"
+Name: "{userdesktop}\{#Product}"; Filename: "{app}\{#Launcher}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#Executable}"; WorkingDir: "{app}"; Description: "Launch {#Product}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#Launcher}"; WorkingDir: "{app}"; Description: "Launch {#Product}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  DataDir: String;
+begin
+  if CurStep = ssPostInstall then begin
+    DataDir := ExpandConstant('{app}\{#DataDir}\');
+    if (CompareText(GetSHA256OfFile(DataDir + 'app.info'), '{#InfoHash}') <> 0) or
+       (CompareText(GetSHA256OfFile(DataDir + 'boot.config'), '{#BootHash}') <> 0) then
+      RaiseException('Unity startup files failed verification. Reinstall Sakura before starting it.');
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
