@@ -234,6 +234,16 @@ def backend_from_package(source, payload):
             yield source / module, name
 
 
+def excluded_pillow_math(name):
+    """Keep unused Pillow arithmetic out of both Windows runtimes (CVE-2026-137940)."""
+    path = PurePosixPath(name.lower())
+    parent = path.parent.parent if path.parent.name == '__pycache__' else path.parent
+    return parent.as_posix() in (
+        'sakura/runtime/lib/site-packages/pil',
+        'tools/sakuratracking-venv/lib/site-packages/pil',
+    ) and path.name.split('.')[0] in {'imagemath', '_imagingmath'}
+
+
 def stage(source, player, output, edition, dry_run=False, *, backend_payload=None):
     source, player, output = map(lambda value: Path(value).resolve(), (source, player, output))
     executable = 'Sakura VTuber.exe' if edition == 'vtuber' else 'Sakura Companion.exe'
@@ -274,10 +284,7 @@ def stage(source, player, output, edition, dry_run=False, *, backend_payload=Non
         files = list(records(source, player, builder))
         defaults = builder.DEFAULTS
     blocked = ('Sakura/settings.json', 'Sakura/models/', 'Sakura/voices/', 'Sakura/desktop-profile/', 'Sakura/llm-models/')
-    # Remove unused Pillow arithmetic from fresh and reused runtimes (CVE-2026-137940).
-    files = [(file, name) for file, name in files
-             if not (name.lower().startswith(('sakura/runtime/lib/site-packages/pil/', 'tools/sakuratracking-venv/lib/site-packages/pil/')) and
-                     PurePosixPath(name).name.lower().split('.')[0] in {'imagemath', '_imagingmath'})]
+    files = [(file, name) for file, name in files if not excluded_pillow_math(name)]
     for file, name in files:
         safe_target(output, name)
         if name.startswith(blocked) or file.is_symlink() or getattr(file, 'is_junction', lambda: False)():

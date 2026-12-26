@@ -10,6 +10,19 @@ from package_windows import backend_from_package, cleanup_stale, safe_target, st
 
 
 class PackageTests(unittest.TestCase):
+    def test_unused_math_excluded_on_both_fresh_and_upgrade_paths(self):
+        from package_windows import excluded_pillow_math
+        script = Path(__file__).with_name('SakuraWindowsInstaller.iss').read_text()
+        for root in ('Sakura/runtime', 'Tools/SakuraTracking-venv'):
+            pil = root + '/Lib/site-packages/PIL/'
+            for name in ('ImageMath.py', '_imagingmath.cp312-win_amd64.pyd',
+                         '_imagingmath.pyi', '__pycache__/ImageMath.cpython-312.pyc'):
+                self.assertTrue(excluded_pillow_math(pil + name))
+                self.assertIn((pil + name).replace('/', chr(92)), script)
+            self.assertFalse(excluded_pillow_math(pil + 'Image.py'))
+            self.assertFalse(excluded_pillow_math(pil + '_imaging.cp312-win_amd64.pyd'))
+        self.assertFalse(excluded_pillow_math('Sakura/models/ImageMath.py'))
+
     def test_backend_payload_uses_current_code_and_never_imports_user_settings(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

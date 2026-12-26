@@ -50,10 +50,12 @@ SolidCompression=yes
 Type: files; Name: "{app}\Sakura\runtime\Lib\site-packages\PIL\_imagingmath.cp312-win_amd64.pyd"
 Type: files; Name: "{app}\Sakura\runtime\Lib\site-packages\PIL\_imagingmath.pyi"
 Type: files; Name: "{app}\Sakura\runtime\Lib\site-packages\PIL\ImageMath.py"
+Type: files; Name: "{app}\Sakura\runtime\Lib\site-packages\PIL\__pycache__\ImageMath.cpython-312.pyc"
 
 Type: files; Name: "{app}\Tools\SakuraTracking-venv\Lib\site-packages\PIL\_imagingmath.cp312-win_amd64.pyd"
 Type: files; Name: "{app}\Tools\SakuraTracking-venv\Lib\site-packages\PIL\_imagingmath.pyi"
 Type: files; Name: "{app}\Tools\SakuraTracking-venv\Lib\site-packages\PIL\ImageMath.py"
+Type: files; Name: "{app}\Tools\SakuraTracking-venv\Lib\site-packages\PIL\__pycache__\ImageMath.cpython-312.pyc"
 
 [Files]
 Source: "{#LaunchFile}"; DestDir: "{app}"; Flags: ignoreversion
