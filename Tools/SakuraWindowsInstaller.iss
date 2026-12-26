@@ -45,6 +45,16 @@ WizardStyle=modern
 Compression={#Comp}
 SolidCompression=yes
 
+[InstallDelete]
+; Clear the same removed runtime modules on an in-place update.
+Type: files; Name: "{app}\Sakura\runtime\Lib\site-packages\PIL\_imagingmath.cp312-win_amd64.pyd"
+Type: files; Name: "{app}\Sakura\runtime\Lib\site-packages\PIL\_imagingmath.pyi"
+Type: files; Name: "{app}\Sakura\runtime\Lib\site-packages\PIL\ImageMath.py"
+
+Type: files; Name: "{app}\Tools\SakuraTracking-venv\Lib\site-packages\PIL\_imagingmath.cp312-win_amd64.pyd"
+Type: files; Name: "{app}\Tools\SakuraTracking-venv\Lib\site-packages\PIL\_imagingmath.pyi"
+Type: files; Name: "{app}\Tools\SakuraTracking-venv\Lib\site-packages\PIL\ImageMath.py"
+
 [Files]
 Source: "{#LaunchFile}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\*"; DestDir: "{app}"; Excludes: "\Sakura\settings.json,\Sakura\__pycache__\*"; Flags: ignoreversion recursesubdirs

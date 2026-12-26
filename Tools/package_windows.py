@@ -274,6 +274,10 @@ def stage(source, player, output, edition, dry_run=False, *, backend_payload=Non
         files = list(records(source, player, builder))
         defaults = builder.DEFAULTS
     blocked = ('Sakura/settings.json', 'Sakura/models/', 'Sakura/voices/', 'Sakura/desktop-profile/', 'Sakura/llm-models/')
+    # Remove unused Pillow arithmetic from fresh and reused runtimes (CVE-2026-137940).
+    files = [(file, name) for file, name in files
+             if not (name.lower().startswith(('sakura/runtime/lib/site-packages/pil/', 'tools/sakuratracking-venv/lib/site-packages/pil/')) and
+                     PurePosixPath(name).name.lower().split('.')[0] in {'imagemath', '_imagingmath'})]
     for file, name in files:
         safe_target(output, name)
         if name.startswith(blocked) or file.is_symlink() or getattr(file, 'is_junction', lambda: False)():
