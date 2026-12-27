@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System;
 using System.IO;
 using System.Linq;
@@ -196,10 +197,30 @@ namespace Sakura.Unity
         }
 
         private bool fullHdRecording;
+        private readonly List<Live2D.Cubism.Rendering.URP.CubismRenderPassFeature> directFeatures = new List<Live2D.Cubism.Rendering.URP.CubismRenderPassFeature>();
+        private void RestoreCubismPass()
+        {
+            foreach (var feature in directFeatures)
+                if (feature != null) feature.EnableDirectRendering = false;
+            directFeatures.Clear();
+        }
         public void SetFullHdRecording(bool active)
         {
             if (fullHdRecording == active) return;
             fullHdRecording = active;
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            if (active && LoadedFormat == "Live2D")
+            {
+                // Cubism automatically falls back for offscreen and backdrop-dependent blends.
+                foreach (var feature in Resources.FindObjectsOfTypeAll<Live2D.Cubism.Rendering.URP.CubismRenderPassFeature>())
+                {
+                    if (feature.EnableDirectRendering) continue;
+                    feature.EnableDirectRendering = true;
+                    directFeatures.Add(feature);
+                }
+            }
+            else RestoreCubismPass();
+#endif
             Resize(viewportWidth, viewportHeight);
         }
         private void Resize(int width, int height)
@@ -207,9 +228,12 @@ namespace Sakura.Unity
             viewportWidth = Mathf.Max(128, width); viewportHeight = Mathf.Max(128, height);
             var dimensions = fullHdRecording ? new Vector2Int(1920, 1080) : SakuraOutput.Dimensions(viewportWidth, viewportHeight, renderLimit);
             width = dimensions.x; height = dimensions.y;
-            if (target != null && target.width == width && target.height == height && target.antiAliasing == renderSamples) return;
+            // Cubism silhouettes come from texture alpha. Avoid resolving four full-HD
+            // multisamples per pixel while recording that layer.
+            int samples = fullHdRecording && LoadedFormat == "Live2D" ? 1 : renderSamples;
+            if (target != null && target.width == width && target.height == height && target.antiAliasing == samples) return;
             if (target != null) { avatarCamera.targetTexture = null; target.Release(); Destroy(target); }
-            target = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32) { antiAliasing = renderSamples, filterMode = FilterMode.Bilinear };
+            target = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32) { antiAliasing = samples, filterMode = FilterMode.Bilinear };
             target.Create(); avatarCamera.targetTexture = target; image.image = target;
             if (avatar != null) FrameAvatar();
         }
@@ -741,6 +765,7 @@ namespace Sakura.Unity
 
         private void OnDestroy()
         {
+            RestoreCubismPass();
             RenderPipelineManager.endCameraRendering -= ApplyModelEffects;
             lifetime?.Cancel(); lifetime?.Dispose();
             if (avatar != null) Destroy(avatar);

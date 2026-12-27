@@ -100,7 +100,13 @@ namespace Sakura.Unity
         private bool initialCatalog = true;
         private bool propsLibrary;
         private float chatExpandedHeight = 520;
-        private bool historyLoaded, historyLoading, catalogFailed;
+        private Vector2 preferredChatSize;
+        private VisualElement chatGrip;
+        private const string ChatWidth = "sakura.chat.width", ChatHeight = "sakura.chat.height";
+        private bool historyLoaded, historyLoading, catalogFailed, copyingHistory;
+        private long historyBefore;
+        private int historyGeneration;
+        private Button olderMessages;
         private float nextHistoryLoad, splashDeadline;
         private VisualElement serviceRecovery;
         private Label serviceRecoveryText;
@@ -385,6 +391,7 @@ namespace Sakura.Unity
             panelBody = scroll.contentContainer;
             panelBody.name = "companion-panel-body";
             SakuraPanelResize.Attach(panel);
+            panel.RegisterCallback<GeometryChangedEvent>(_ => ResizeChat());
 
             footer = Element("footer", root); footer.name = "companion-statusbar";
             footer.RegisterCallback<GeometryChangedEvent>(_ => FitCompactPanel());
@@ -577,18 +584,41 @@ namespace Sakura.Unity
         {
             var chat = Element("chat", workspace);
             chatPanel = chat; chat.name = "chat-panel";
+            preferredChatSize = new Vector2(PlayerPrefs.GetFloat(ChatWidth, 340), PlayerPrefs.GetFloat(ChatHeight, 0));
+            workspace.RegisterCallback<GeometryChangedEvent>(_ => ResizeChat());
             var chatHeader = Element("chat-header", chat);
+            chatHeader.style.paddingRight = 6;
             var titleRow = Element("chat-title-row", chatHeader);
             var bubble = new Image { image = Resources.Load<Texture2D>("Sakura/Icons/chat-bubble"), pickingMode = PickingMode.Ignore };
             bubble.AddToClassList("chat-title-icon"); titleRow.Add(bubble);
-            LocalizedLabel("studio.chat.title", "Chat with Sakura", "chat-title", titleRow);
+            titleRow.style.minWidth = 0;
+            titleRow.style.overflow = Overflow.Hidden;
+            var title = LocalizedLabel("studio.chat.title", "Chat with Sakura", "chat-title", titleRow);
+            title.style.minWidth = 0;
+            chat.RegisterCallback<GeometryChangedEvent>(evt =>
+            {
+                if (evt.newRect.width == evt.oldRect.width) return;
+                bool narrow = evt.newRect.width < 380;
+                bubble.style.display = narrow ? DisplayStyle.None : DisplayStyle.Flex;
+                title.style.fontSize = narrow ? 12 : 14;
+            });
+            title.style.whiteSpace = WhiteSpace.NoWrap;
+            title.style.overflow = Overflow.Hidden;
+            title.style.textOverflow = TextOverflow.Ellipsis;
             Element("spacer", chatHeader);
+            var copyAll = LocalizedButton("studio.chat.copyAll", "Copy all", CopyConversation, chatHeader);
+            copyAll.name = "chat-copy-all";
+            copyAll.style.width = StyleKeyword.Auto;
+            copyAll.style.flexShrink = 0;
+            copyAll.style.fontSize = 11;
+            copyAll.style.paddingLeft = copyAll.style.paddingRight = 6;
             var refresh = Button("", RefreshMemory, chatHeader); LocalizeTooltip(refresh, "studio.chat.refresh", "Refresh conversation memory");
             refresh.Add(new Image { image = Resources.Load<Texture2D>("Sakura/Icons/chat-refresh"), pickingMode = PickingMode.Ignore });
             var minimize = Button("—", () => { chat.EnableInClassList("minimized", !chat.ClassListContains("minimized")); ResizeChat(); }, chatHeader);
             minimize.name = "chat-minimize";
             var clear = Button("", ConfirmClearMemory, chatHeader); LocalizeTooltip(clear, "studio.chat.clear", "Clear conversation memory");
             clear.Add(new Image { image = Resources.Load<Texture2D>("Sakura/Icons/chat-trash"), pickingMode = PickingMode.Ignore });
+            BuildChatGrip(chatHeader);
             var screenRow = Element("chat-screen-row", chat);
             captureIndicator = Element("capture-indicator", screenRow);
             captureIndicator.pickingMode = PickingMode.Ignore;
@@ -881,7 +911,108 @@ namespace Sakura.Unity
 
         private void ResizeChat()
         {
-            if (chatPanel != null) chatPanel.style.height = chatPanel.ClassListContains("minimized") ? 54 : chatExpandedHeight;
+            if (chatPanel?.parent == null || chatGrip == null) return;
+            bool mini = chatPanel.ClassListContains("minimized");
+            bool compact = root.ClassListContains("compact");
+            chatGrip.style.display = mini ? DisplayStyle.None : DisplayStyle.Flex;
+            var bounds = chatPanel.parent.layout;
+            if (!(bounds.width > 0 && bounds.height > 0)) return;
+            float left = compact ? 74 : root.ClassListContains("labeled-navigation") ? 188 : 90;
+            float right = bounds.width - 12;
+            if (!compact && panel != null && !panel.ClassListContains("panel-closed") && panel.layout.x > left + 330)
+                right = Mathf.Min(right, panel.layout.x - 10);
+            float width = Mathf.Min(Mathf.Max(320, preferredChatSize.x), right - left);
+            float height = preferredChatSize.y > 0 ? preferredChatSize.y : chatExpandedHeight;
+            float available = bounds.height - (compact ? 170 : 80) - 10;
+            chatPanel.style.width = compact ? new StyleLength(StyleKeyword.Null) : new StyleLength(width);
+            chatPanel.style.height = mini ? 54 : Mathf.Min(Mathf.Max(230, height), Mathf.Max(100, available));
+        }
+
+        private void BuildChatGrip(VisualElement header)
+        {
+            var grip = chatGrip = new VisualElement { name = "chat-resize", focusable = true, tabIndex = 0 };
+            header.Add(grip);
+            grip.style.width = grip.style.height = 24;
+            grip.style.flexShrink = 0;
+            grip.style.marginLeft = 3;
+            LocalizeTooltip(grip, "studio.chat.resize", "Drag to resize chat. Double-click to reset.");
+            bool hot = false;
+            grip.generateVisualContent += ctx =>
+            {
+                var painter = ctx.painter2D;
+                painter.strokeColor = hot || grip.HasPointerCapture(PointerId.mousePointerId)
+                    ? new Color32(255, 165, 210, 255) : new Color32(180, 171, 196, 255);
+                painter.lineWidth = 1.7f;
+                painter.lineCap = LineCap.Round;
+                painter.BeginPath();
+                for (int i = 0; i < 3; i++)
+                {
+                    painter.MoveTo(new Vector2(5 + 4 * i, 6));
+                    painter.LineTo(new Vector2(18, 19 - 4 * i));
+                }
+                painter.Stroke();
+            };
+            grip.RegisterCallback<PointerEnterEvent>(_ => { hot = true; grip.MarkDirtyRepaint(); });
+            grip.RegisterCallback<PointerLeaveEvent>(_ => { hot = false; grip.MarkDirtyRepaint(); });
+            Vector2 origin = default, start = default;
+            void Apply(Vector2 size)
+            {
+                var bounds = chatPanel.parent.layout;
+                if (!root.ClassListContains("compact"))
+                    preferredChatSize.x = Mathf.Clamp(size.x, 320, Mathf.Max(320, bounds.width - chatPanel.layout.x - 12));
+                preferredChatSize.y = Mathf.Clamp(size.y, 230, Mathf.Max(230, chatPanel.layout.yMax - 10));
+                ResizeChat();
+            }
+            void Save()
+            {
+                PlayerPrefs.SetFloat(ChatWidth, preferredChatSize.x);
+                PlayerPrefs.SetFloat(ChatHeight, preferredChatSize.y);
+            }
+            void ResetSize()
+            {
+                preferredChatSize = new Vector2(340, 0);
+                ResizeChat();
+                Save();
+            }
+            grip.RegisterCallback<PointerDownEvent>(evt =>
+            {
+                if (evt.button != 0) return;
+                evt.StopPropagation();
+                if (evt.clickCount == 2) { ResetSize(); return; }
+                origin = evt.position;
+                start = chatPanel.layout.size;
+                grip.CapturePointer(evt.pointerId);
+            });
+            grip.RegisterCallback<PointerMoveEvent>(evt =>
+            {
+                if (!grip.HasPointerCapture(evt.pointerId)) return;
+                Vector2 delta = (Vector2)evt.position - origin;
+                Apply(start + new Vector2(delta.x, -delta.y));
+                evt.StopPropagation();
+            });
+            grip.RegisterCallback<PointerUpEvent>(evt =>
+            {
+                if (!grip.HasPointerCapture(evt.pointerId)) return;
+                grip.ReleasePointer(evt.pointerId);
+                evt.StopPropagation();
+            });
+            grip.RegisterCallback<PointerCaptureOutEvent>(_ => { Save(); grip.MarkDirtyRepaint(); });
+            grip.RegisterCallback<KeyDownEvent>(evt =>
+            {
+                Vector2 delta;
+                switch (evt.keyCode)
+                {
+                    case KeyCode.LeftArrow: delta = Vector2.left; break;
+                    case KeyCode.RightArrow: delta = Vector2.right; break;
+                    case KeyCode.UpArrow: delta = Vector2.up; break;
+                    case KeyCode.DownArrow: delta = Vector2.down; break;
+                    case KeyCode.Home: ResetSize(); evt.StopPropagation(); return;
+                    default: return;
+                }
+                Apply(chatPanel.layout.size + delta * 16);
+                Save();
+                evt.StopPropagation();
+            });
         }
 
         public void ToggleChrome()
@@ -1513,6 +1644,11 @@ namespace Sakura.Unity
                     backend.Api("/api/clear", "{}", (json, failure) =>
                     {
                         if (failure != null) { SetStatus(failure); confirm.SetEnabled(true); return; }
+                        historyGeneration++;
+                        historyBefore = 0;
+                        historyLoaded = true;
+                        copyingHistory = historyLoading = false;
+                        olderMessages = null;
                         messages.Clear(); BuildTypingIndicator(); overlay.RemoveFromHierarchy(); ReceiveReply(SakuraLocalization.L("studio.status.memoryCleared", "Memory cleared. What would you like to talk about next?"));
                     });
                 });
@@ -2395,25 +2531,48 @@ namespace Sakura.Unity
 
         private void LoadChatHistory()
         {
+            if (historyLoading || (historyLoaded && historyBefore == 0)) return;
+            int generation = historyGeneration;
+            bool initial = !historyLoaded;
             historyLoading = true;
-            backend.LoadChatHistory((items, error) =>
+            olderMessages?.SetEnabled(false);
+            backend.LoadChatHistory(historyBefore, (items, before, error) =>
             {
-                if (this == null) return;
+                if (this == null || generation != historyGeneration) return;
                 historyLoading = false;
-                if (error != null) { nextHistoryLoad = Time.unscaledTime + 15f; return; }
-                historyLoaded = true;
-                if (items == null || items.Count == 0 || !CanRestoreChatHistory(messages?.contentContainer)) return;
-                foreach (var item in items.OfType<JObject>())
+                olderMessages?.SetEnabled(true);
+                if (error != null)
                 {
-                    string role = (string)item["role"], text = (string)item["text"];
-                    if (string.IsNullOrWhiteSpace(text)) continue;
-                    AddChatBubble(text, role == "user");
+                    nextHistoryLoad = Time.unscaledTime + 15f;
+                    if (!initial) SetStatus(error);
+                    return;
                 }
-                messages.contentContainer.Q(StartupGreetingName)?.BringToFront();
-                typingIndicator?.BringToFront();
-                QueueChatScroll();
+                historyLoaded = true;
+                historyBefore = before;
+                olderMessages?.RemoveFromHierarchy();
+                var content = messages.contentContainer;
+                var anchor = content.Children().FirstOrDefault();
+                // Pages arrive newest first. Insert before any live messages or greeting.
+                for (int i = items.Count - 1; i >= 0; i--)
+                {
+                    var item = items[i];
+                    AddChatBubble((string)item["text"], (string)item["role"] == "user").SendToBack();
+                }
+                if (before > 0)
+                {
+                    if (olderMessages == null)
+                        olderMessages = LocalizedButton("studio.chat.older", "Load earlier messages", LoadChatHistory, content);
+                    else content.Add(olderMessages);
+                    olderMessages.SendToBack();
+                }
+                if (initial) QueueChatScroll();
+                else if (anchor != null) messages.schedule.Execute(() =>
+                {
+                    if (anchor.parent == content) messages.ScrollTo(anchor);
+                });
             });
         }
+
         private VisualElement AddChatBubble(string text, bool user)
         {
             var bubble = Element(user ? "user-message" : "message", messages.contentContainer);
@@ -2436,14 +2595,72 @@ namespace Sakura.Unity
             return bubble;
         }
 
+        private void CopyConversation()
+        {
+            if (messages == null || copyingHistory) return;
+            string user = SakuraLocalization.L("studio.chat.you", "You");
+            var parts = new Stack<string>();
+            string current = ConversationText(messages.contentContainer, user);
+            if (current.Length > 0) parts.Push(current);
+            int generation = historyGeneration;
+            copyingHistory = true;
+            string separator = Environment.NewLine + Environment.NewLine;
+            void Finish()
+            {
+                copyingHistory = false;
+                if (parts.Count == 0) { SetStatus(SakuraLocalization.L("studio.chat.empty", "No messages to copy.")); return; }
+                GUIUtility.systemCopyBuffer = string.Join(separator, parts);
+                SetStatus(SakuraLocalization.L("studio.chat.allCopied", "Conversation copied."));
+            }
+            void ReadEarlier(long cursor)
+            {
+                backend.LoadChatHistory(cursor, (items, before, error) =>
+                {
+                    if (this == null || generation != historyGeneration) return;
+                    if (error != null)
+                    {
+                        copyingHistory = false;
+                        SetStatus("Could not copy the full history. Please retry.");
+                        return;
+                    }
+                    if (items.Count > 0) parts.Push(string.Join(separator, items.Select(item =>
+                        ((string)item["role"] == "user" ? user : "Sakura") + ": " + (string)item["text"])));
+                    if (before > 0) ReadEarlier(before);
+                    else Finish();
+                });
+            }
+            if (historyLoaded && historyBefore == 0) Finish();
+            else
+            {
+                SetStatus("Copying conversation…");
+                ReadEarlier(historyBefore);
+            }
+        }
+
+        public static string ConversationText(VisualElement content, string userLabel)
+        {
+            var transcript = new System.Text.StringBuilder();
+            foreach (var row in content.Children())
+            {
+                if (!row.ClassListContains("desktop-chat-bubble")) continue;
+                string text = row.Q<Label>(className: "desktop-chat-text")?.text;
+                if (string.IsNullOrWhiteSpace(text)) continue;
+                if (transcript.Length > 0) transcript.AppendLine().AppendLine();
+                transcript.Append(row.ClassListContains("user-message") ? userLabel : "Sakura")
+                    .Append(": ").Append(text);
+            }
+            return transcript.ToString();
+        }
+
         private void QueueChatScroll()
         {
             var view = messages;
             if (view == null) return;
+            // Scroll only after the newly inserted bubbles have been measured.
             if (chatScroll == null)
-                chatScroll = view.schedule.Execute(() => view.scrollOffset = new Vector2(0, float.MaxValue));
+                chatScroll = view.schedule.Execute(() => view.verticalScroller.value = view.verticalScroller.highValue).StartingIn(55);
             else
-                chatScroll.ExecuteLater(0);
+                chatScroll.ExecuteLater(55);
         }
 
         private void ReceiveReply(string text) { AddChatBubble(text, false); SetStatus(text); QueueChatScroll(); }

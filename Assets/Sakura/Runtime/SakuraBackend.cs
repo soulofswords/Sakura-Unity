@@ -151,6 +151,8 @@ namespace Sakura.Unity
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
                 WorkingDirectory = SourceFolder
             };
+            if (serve && !VtuberEdition)
+                command.EnvironmentVariables["SAKURA_CHAT_DIRECTORY"] = Path.Combine(Application.persistentDataPath, "Chat");
             string tcl = Path.Combine(Path.GetDirectoryName(python), "tcl");
             if (Directory.Exists(tcl))
             {
@@ -746,15 +748,25 @@ namespace Sakura.Unity
             return SakuraLocalization.L("studio.chat.visionOff", "Screen sharing is off. Click Screen settings above this chat, turn on Share my desktop with Sakura, then ask again after capture is ready.");
         }
 
-        private IEnumerator ShowDesktopVisionHelp(int generation)
+        private void DeliverLocalExchange(string question, string answer)
+        {
+            DeliverReply(answer);
+            var data = new Newtonsoft.Json.Linq.JObject { ["question"] = question, ["answer"] = answer };
+            Api("/api/unity/desktop-transcript", data.ToString(Newtonsoft.Json.Formatting.None), (_, error) =>
+            {
+                if (error != null) StatusChanged?.Invoke("This exchange was not saved.");
+            });
+        }
+
+        private IEnumerator ShowDesktopVisionHelp(int generation, string text)
         {
             yield return null;
             if (generation != chatGeneration || Mode != "Companion") yield break;
             Busy = false;
-            DeliverReply(DesktopVisionHelp());
+            DeliverLocalExchange(text, DesktopVisionHelp());
         }
 
-        private IEnumerator RunAppChatAction(int generation, string boneAction, SakuraChatAction action)
+        private IEnumerator RunAppChatAction(int generation, string text, string boneAction, SakuraChatAction action)
         {
             yield return null;
             if (generation != chatGeneration || Mode != "Companion") yield break;
@@ -763,7 +775,7 @@ namespace Sakura.Unity
             if (studio == null) yield break;
             void Reply(string message)
             {
-                if (generation == chatGeneration && Mode == "Companion") DeliverReply(message);
+                if (generation == chatGeneration && Mode == "Companion") DeliverLocalExchange(text, message);
             }
             if (boneAction != null) studio.RunBoneChatAction(boneAction == "repair", Reply);
             else studio.RunAppChatAction(action, Reply);
@@ -789,14 +801,14 @@ namespace Sakura.Unity
             if (boneAction != null || appAction != null)
             {
                 Busy = true;
-                StartCoroutine(RunAppChatAction(++chatGeneration, boneAction, appAction));
+                StartCoroutine(RunAppChatAction(++chatGeneration, text, boneAction, appAction));
                 return true;
             }
             if (Mode == "Companion" && attachmentIds.Length == 0 && IsDesktopVisionRequest(text) &&
                 GetComponent<SakuraScreenFeatures>()?.HasFreshFrame != true)
             {
                 Busy = true;
-                StartCoroutine(ShowDesktopVisionHelp(++chatGeneration));
+                StartCoroutine(ShowDesktopVisionHelp(++chatGeneration, text));
                 return true;
             }
             UnityEngine.Debug.Log($"[Sakura] chat submitted dsp={UnityEngine.AudioSettings.dspTime:F3}");
@@ -931,20 +943,27 @@ namespace Sakura.Unity
             return true;
         }
 
-        public void LoadChatHistory(Action<Newtonsoft.Json.Linq.JArray, string> completed)
+        public void LoadChatHistory(long before, Action<Newtonsoft.Json.Linq.JArray, long, string> completed)
         {
-            Api("/api/unity/chat-history?limit=20", null, (json, error) =>
+            Api("/api/unity/desktop-transcript?before=" + before, null, (json, error) =>
             {
-                if (error != null) { completed(null, error); return; }
+                if (error != null) { completed(null, 0, error); return; }
+                Newtonsoft.Json.Linq.JArray items;
+                long next;
                 try
                 {
                     var history = Newtonsoft.Json.Linq.JObject.Parse(json);
-                    var messages = history["messages"] as Newtonsoft.Json.Linq.JArray;
-                    if (history["ready"] is Newtonsoft.Json.Linq.JValue { Value: false })
-                    { completed(null, "Chat history is still loading."); return; }
-                    completed(messages, messages == null ? "The backend returned an unreadable chat history." : null);
+                    items = history["messages"] as Newtonsoft.Json.Linq.JArray;
+                    if (items == null || !long.TryParse(history["before"]?.ToString(), out next) ||
+                        next < 0 || (before > 0 && next >= before))
+                        throw new Newtonsoft.Json.JsonException();
                 }
-                catch (Newtonsoft.Json.JsonException) { completed(null, "The backend returned an unreadable chat history."); }
+                catch (Newtonsoft.Json.JsonException)
+                {
+                    completed(null, 0, "Unreadable conversation history.");
+                    return;
+                }
+                completed(items, next, null);
             });
         }
 
@@ -1081,7 +1100,7 @@ namespace Sakura.Unity
                 {
                     activeChat = null;
                     Busy = false;
-                    DeliverReply(DesktopVisionHelp());
+                    DeliverLocalExchange(text, DesktopVisionHelp());
                     yield break;
                 }
                 var actions = GetComponent<SakuraAvatarActions>();
@@ -1159,7 +1178,8 @@ namespace Sakura.Unity
                     }
                     DeliverReply(response.reply);
                     UnityEngine.Debug.Log($"[Sakura] chat text ready dsp={UnityEngine.AudioSettings.dspTime:F3}");
-                    StatusChanged?.Invoke("Ready");
+                    StatusChanged?.Invoke((bool?)reply["transcript_unsaved"] == true
+                        ? "Reply received, but this exchange could not be saved." : "Ready");
                     ReplyDataReceived?.Invoke(reply);
                     if (mode != "Companion") yield break;
                     Api("/api/tts/speak", JsonUtility.ToJson(new SpeechStartRequest { text = string.IsNullOrWhiteSpace(response.speech_reply) ? response.reply : response.speech_reply }), (json, error) =>

@@ -133,9 +133,24 @@ namespace Sakura.Unity
                 var benchDevice = Environment.GetEnvironmentVariable("SAKURA_VERIFY_CAMERA");
                 var benchFixtures = Environment.GetEnvironmentVariable("SAKURA_VERIFY_MODELS");
                 deadline = Time.realtimeSinceStartup + 120;
-                while ((!benchBackend.Connected || !benchViewport.HasAvatar || benchViewport.Loading) && Time.realtimeSinceStartup < deadline) yield return null;
+                while ((!benchBackend.Connected || benchViewport.Loading) && Time.realtimeSinceStartup < deadline) yield return null;
                 if (!benchBackend.Connected || string.IsNullOrEmpty(benchFixtures) || !WebCamTexture.devices.Any(d => d.name == benchDevice))
                 { Debug.LogError("Recording verification needs a connected backend, camera and fixtures."); Application.Quit(1); yield break; }
+                // Verification must not leave a temporary fixture selected on next launch.
+                string[] benchKeys = { "sakura-selected-model", "sakura.output.quality", "sakura.output.capture-fps" };
+                var savedKeys = benchKeys.Select(k => PlayerPrefs.HasKey(k)).ToArray();
+                string savedAvatar = PlayerPrefs.GetString(benchKeys[0]);
+                int savedQuality = PlayerPrefs.GetInt(benchKeys[1]), savedRate = PlayerPrefs.GetInt(benchKeys[2]);
+                Application.quitting += () =>
+                {
+                    PlayerPrefs.SetString(benchKeys[0], savedAvatar);
+                    PlayerPrefs.SetInt(benchKeys[1], savedQuality);
+                    PlayerPrefs.SetInt(benchKeys[2], savedRate);
+                    for (int i = 0; i < benchKeys.Length; ++i)
+                        if (!savedKeys[i]) PlayerPrefs.DeleteKey(benchKeys[i]);
+                    PlayerPrefs.Save();
+                };
+                bool recordingFailed = false;
                 benchOutput.SetQuality(SakuraOutput.Quality.High);
                 benchOutput.SetFrameRate(60);
                 benchOutput.FullHd = true;
@@ -151,17 +166,23 @@ namespace Sakura.Unity
                         var benchLoad = benchViewport.LoadModel(benchBackend.SourceFolder, benchModel);
                         while (!benchLoad.IsCompleted) yield return null;
                         if (benchLoad.IsFaulted || benchViewport.LoadedModelPath != benchModel)
-                        { Debug.LogError("Recording fixture failed: " + benchViewport.LastImportError); continue; }
+                        { recordingFailed = true; Debug.LogError("Recording fixture failed: " + benchViewport.LastImportError); continue; }
                     }
                     yield return new WaitForSecondsRealtime(5);
                     Debug.Log("Recording fixture " + benchViewport.LoadedFormat + " " + benchModel);
-                    benchOutput.StartRecordingTest(60);
+                    long facesAtStart = benchTracking.DetectedFaces; benchOutput.StartRecordingTest(60);
                     var timings = new System.Collections.Generic.List<float>(8192);
                     int collections = GC.CollectionCount(0);
+                    double checkpoint = Time.realtimeSinceStartupAsDouble + 5; long capturedAtStart = benchOutput.CapturedFrames;
                     while (benchOutput.Recording)
                     {
                         yield return null;
                         timings.Add(Time.unscaledDeltaTime * 1000);
+                        if (Time.realtimeSinceStartupAsDouble >= checkpoint)
+                        {
+                            Debug.Log($"Checkpoint {timings.Count} rendered, {benchOutput.CapturedFrames - capturedAtStart} captured");
+                            checkpoint += 5;
+                        }
                     }
                     int gcCount = GC.CollectionCount(0) - collections;
                     if (timings.Count > 0)
@@ -170,10 +191,10 @@ namespace Sakura.Unity
                         Debug.Log($"Render stats {benchViewport.LoadedFormat} {1000 / timings.Average():F1} fps, median {timings[timings.Count / 2]:F2} ms, p95 {timings[(int)(timings.Count * .95)]:F2} ms, >33 ms {timings.Count(t => t > 33.33f)}, GC {gcCount}");
                     }
                     while (benchOutput.SavingRecording) yield return null;
-                    if (benchOutput.RecordingTestResult?.StartsWith("Test saved") != true) Debug.LogError(benchOutput.RecordingTestResult);
+                    if (benchOutput.RecordingTestResult?.StartsWith("Test saved") != true || benchTracking.DetectedFaces == facesAtStart) { recordingFailed = true; Debug.LogError("Recording or tracking failed: " + benchOutput.RecordingTestResult); }
                 }
                 benchTracking.StopTracking();
-                Application.Quit();
+                Application.Quit(recordingFailed ? 1 : 0);
                 yield break;
             }
             if (Environment.GetCommandLineArgs().Contains("--sakura-verify-compact"))

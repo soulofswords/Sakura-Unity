@@ -435,6 +435,27 @@ namespace Sakura.Unity.Tests
         }
 
         [Test]
+        public void CopyAllKeepsBothSpeakersAndIgnoresChatControls()
+        {
+            var content = new VisualElement();
+            Assert.That(SakuraStudio.ConversationText(content, "You"), Is.Empty);
+            for (int i = 0; i < 24; i++)
+            {
+                var bubble = new VisualElement();
+                bubble.AddToClassList("desktop-chat-bubble");
+                bubble.AddToClassList(i % 2 == 0 ? "user-message" : "message");
+                var label = new Label("Line " + i + "\nnext");
+                label.AddToClassList("desktop-chat-text");
+                bubble.Add(label);
+                bubble.Add(new Label("Copy"));
+                content.Add(bubble);
+                content.Add(new Label("Thinking"));
+            }
+            var expected = Enumerable.Range(0, 24).Select(i => (i % 2 == 0 ? "You" : "Sakura") + ": Line " + i + "\nnext");
+            Assert.That(SakuraStudio.ConversationText(content, "You"), Is.EqualTo(string.Join(System.Environment.NewLine + System.Environment.NewLine, expected)));
+        }
+
+        [Test]
         public void CompanionThinkingDotsFollowTheLatestUserMessage()
         {
             var instance = new GameObject("chat order test");
