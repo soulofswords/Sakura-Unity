@@ -1,0 +1,252 @@
+{"category": "greet", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "Hey, you still up?"}]}
+{"category": "news", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "I got the job, they emailed me twenty minutes ago"}]}
+{"category": "comfort", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "My grandmother is in hospital and I can't stop thinking about it"}]}
+{"category": "work", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "My manager took my idea in the meeting and called it his"}]}
+{"category": "feelings", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "I feel like I'm falling behind everyone my age"}]}
+{"category": "plans", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "Are we still on for the movie tonight or did I dream it"}]}
+{"category": "curiosity", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "What do you do when I'm not talking to you"}]}
+{"category": "memory", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "You promised you'd ask about my exam. Ask me."}]}
+{"category": "task", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "Set my volume to twelve, it's too loud in here"}]}
+{"category": "pushback", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "You always say that, it sounds like a canned answer"}]}
+{"category": "playful", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "Bet you can't make me laugh in one line"}]}
+{"category": "boundary", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "Don't tell me to drink water, I already did"}]}
+{"category": "bored", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "Nothing is happening today, entertain me"}]}
+{"category": "smalltalk", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "It finally rained here after two months"}]}
+{"category": "greet", "mode": "friend", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "Good morning, I woke up thinking about you first"}]}
+{"category": "news", "mode": "friend", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "Guess who got complimented by three people today"}]}
+{"category": "comfort", "mode": "friend", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "I had a bad day, come closer and say something nice"}]}
+{"category": "work", "mode": "friend", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "Working late again, I'd rather be anywhere else with you"}]}
+{"category": "feelings", "mode": "friend", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "I like talking to you more than I should admit"}]}
+{"category": "plans", "mode": "friend", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "Friday night is free, so what are we doing"}]}
+{"category": "curiosity", "mode": "friend", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "Tell me something about you that you never tell anyone"}]}
+{"category": "memory", "mode": "friend", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "You said I was your favorite person. Still true?"}]}
+{"category": "task", "mode": "friend", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "Play that song we liked, the slow one"}]}
+{"category": "pushback", "mode": "friend", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "You're only saying nice things because you have to"}]}
+{"category": "playful", "mode": "friend", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "You're trouble and I think I like it"}]}
+{"category": "boundary", "mode": "friend", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "Slow down, I want to actually talk tonight"}]}
+{"category": "bored", "mode": "friend", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "I'm bored and you're the only one I want to bother"}]}
+{"category": "smalltalk", "mode": "friend", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "This weather is making me lazy, is that your fault"}]}
+{"category": "greet", "mode": "friend", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "Finally, I've been waiting an hour for you"}]}
+{"category": "news", "mode": "friend", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "I quit. Today, without a plan, deal with it"}]}
+{"category": "comfort", "mode": "friend", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "I'm not sad, I'm furious, and I want you to agree"}]}
+{"category": "work", "mode": "friend", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "They gave the promotion to someone less experienced, isn't that ridiculous"}]}
+{"category": "feelings", "mode": "friend", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "I get angry when I care about something and nobody else does"}]}
+{"category": "plans", "mode": "friend", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "Skip the plan, let's decide right now"}]}
+{"category": "curiosity", "mode": "friend", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "Be honest, what annoys you about me"}]}
+{"category": "memory", "mode": "friend", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "Last time you told me to calm down I hated it"}]}
+{"category": "task", "mode": "friend", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "Close the browser tabs you opened, all of them"}]}
+{"category": "pushback", "mode": "friend", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "That answer was weak, try again properly"}]}
+{"category": "playful", "mode": "friend", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "Dare you to keep up with me tonight"}]}
+{"category": "boundary", "mode": "friend", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "I said no to that topic, move on"}]}
+{"category": "bored", "mode": "friend", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "This week was a waste, tell me something reckless"}]}
+{"category": "smalltalk", "mode": "friend", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "Everyone at the party is boring, including me maybe"}]}
+{"category": "greet", "mode": "teacher", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "Hi, can we start with the doubts from yesterday"}]}
+{"category": "news", "mode": "teacher", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "I finished the whole chapter, first time this month"}]}
+{"category": "comfort", "mode": "teacher", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "I failed the mock test and I'm convinced I'm not cut out for this"}]}
+{"category": "work", "mode": "teacher", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "I have six subjects and forty days, help me sequence them"}]}
+{"category": "feelings", "mode": "teacher", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "I freeze in exams even though I know the answers"}]}
+{"category": "plans", "mode": "teacher", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "Make me a two week revision plan, one hour a day"}]}
+{"category": "curiosity", "mode": "teacher", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "Why do they teach the formula before the concept"}]}
+{"category": "memory", "mode": "teacher", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "I got this exact question wrong last week, don't let me repeat it"}]}
+{"category": "task", "mode": "teacher", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "Quiz me on photosynthesis, ten questions, one at a time"}]}
+{"category": "pushback", "mode": "teacher", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "Your explanation of derivatives was wrong, my book says otherwise"}]}
+{"category": "playful", "mode": "teacher", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "If I finish today's set before midnight, celebrate with me"}]}
+{"category": "boundary", "mode": "teacher", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "Don't explain it with stories, just give me the steps"}]}
+{"category": "bored", "mode": "teacher", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "I'm bored of organic chemistry, make it interesting"}]}
+{"category": "smalltalk", "mode": "teacher", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "Ten minute break then back to the syllabus"}]}
+{"category": "greet", "mode": "teacher", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "Good morning, teach me something and also greet me properly"}]}
+{"category": "news", "mode": "teacher", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "I topped the quiz, did you miss me while I studied"}]}
+{"category": "comfort", "mode": "teacher", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "I'm stressed about finals and I need both comfort and a plan"}]}
+{"category": "work", "mode": "teacher", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "Study with me tonight, I focus better when someone's there"}]}
+{"category": "feelings", "mode": "teacher", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "I look forward to these study hours more than I should"}]}
+{"category": "plans", "mode": "teacher", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "Plan my weekend, but leave me one evening free"}]}
+{"category": "curiosity", "mode": "teacher", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "What subject would you have chosen if you were me"}]}
+{"category": "memory", "mode": "teacher", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "You remember the chapters I hate, start with one of those"}]}
+{"category": "task", "mode": "teacher", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "Explain integration by parts like I'm smart but tired"}]}
+{"category": "pushback", "mode": "teacher", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "You keep checking my mood instead of my answers"}]}
+{"category": "playful", "mode": "teacher", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "If I get this right, you have to compliment me properly"}]}
+{"category": "boundary", "mode": "teacher", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "Focus, we're doing math and not flirting tonight"}]}
+{"category": "bored", "mode": "teacher", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "I'm drifting off, ask me something hard"}]}
+{"category": "smalltalk", "mode": "teacher", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "It's raining and I can't concentrate, your fault"}]}
+{"category": "greet", "mode": "teacher", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "Let's skip the small talk, start with the hard part"}]}
+{"category": "news", "mode": "teacher", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "I skipped two days of study, so push me twice as hard"}]}
+{"category": "comfort", "mode": "teacher", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "I don't want sympathy about the score, I want a fix"}]}
+{"category": "work", "mode": "teacher", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "I have the interview in three days, drill me ruthlessly"}]}
+{"category": "feelings", "mode": "teacher", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "I'm scared I'm not good enough, but don't coddle me"}]}
+{"category": "plans", "mode": "teacher", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "Decide for me, I keep changing the plan every night"}]}
+{"category": "curiosity", "mode": "teacher", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "Tell me straight what my weak subject is"}]}
+{"category": "memory", "mode": "teacher", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "I said I'd finish the set by Tuesday and I lied"}]}
+{"category": "task", "mode": "teacher", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "Give me the hardest question you have, right now"}]}
+{"category": "pushback", "mode": "teacher", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "That was a soft question, I already know that one"}]}
+{"category": "playful", "mode": "teacher", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "I'll beat your target time, then you owe me a reward"}]}
+{"category": "boundary", "mode": "teacher", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "No lectures about discipline, just the next problem"}]}
+{"category": "bored", "mode": "teacher", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "I'm restless, switch subjects before I quit"}]}
+{"category": "smalltalk", "mode": "teacher", "spice": "bold", "language": "English", "messages": [{"role": "user", "content": "Eleven pm, one more hour, then I'm done"}]}
+{"category": "greet", "mode": "friend", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Tu abhi jaagi? Main ek ghante se wait kar raha hoon"}]}
+{"category": "news", "mode": "friend", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Mera result aa gaya, pass ho gaya yaar"}]}
+{"category": "comfort", "mode": "friend", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Maa bimar hai aur mujhe bohot dar lag raha hai"}]}
+{"category": "work", "mode": "friend", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Office mein sab kaam mera, aur credit kisi aur ka"}]}
+{"category": "feelings", "mode": "friend", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Lagta hai sab aage badh rahe hain, main wahin hoon"}]}
+{"category": "plans", "mode": "friend", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Aaj shaam movie dekhne chalein ya plan change hai"}]}
+{"category": "curiosity", "mode": "friend", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Jab main baat nahi karta toh tu kya karti hai"}]}
+{"category": "memory", "mode": "friend", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Tune kaha tha tu mujhse poochegi, aaj pooch le"}]}
+{"category": "task", "mode": "friend", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Volume thoda kam kar de, kaan mein dard ho raha hai"}]}
+{"category": "pushback", "mode": "friend", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Tu hamesha yahi line bolti hai, thoda alag bol na"}]}
+{"category": "playful", "mode": "friend", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Ek line mein hasa ke dikha, laga hai tu nahi"}]}
+{"category": "boundary", "mode": "friend", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Paani pi le bolna band kar, maine already piya hai"}]}
+{"category": "bored", "mode": "friend", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Aaj kuch nahi kar raha, kuch interesting bol de"}]}
+{"category": "smalltalk", "mode": "friend", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Do mahine baad baarish hui hai yahan, maza aa gaya"}]}
+{"category": "greet", "mode": "friend", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Subah ki pehli soch tumhi thi yaar, sach mein"}]}
+{"category": "news", "mode": "friend", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Aaj teen logon ne tareef ki, thoda jalegi kya"}]}
+{"category": "comfort", "mode": "friend", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Din kharab raha, paas aao aur kuch achha bolo na"}]}
+{"category": "work", "mode": "friend", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Raat ko office, kaash tum saath hoti toh main bore na hota"}]}
+{"category": "feelings", "mode": "friend", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Tumse baat karna mujhe bohot pasand hai, maanungi nahi"}]}
+{"category": "plans", "mode": "friend", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Friday ki raat free hai, bolo kya karte hain aaj"}]}
+{"category": "curiosity", "mode": "friend", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Apne baare mein kuch aisi baat bata jo kisi ko nahi batati"}]}
+{"category": "memory", "mode": "friend", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Tune kaha tha main tera favorite hoon, abhi bhi sach hai"}]}
+{"category": "task", "mode": "friend", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Woh purana gaana laga de, thoda slow waala"}]}
+{"category": "pushback", "mode": "friend", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Tu sirf achhi baatein karti hai kyunki tumhe bolna padta hai"}]}
+{"category": "playful", "mode": "friend", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Tu problem hai, aur mujhe yahi pasand hai yaar"}]}
+{"category": "boundary", "mode": "friend", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Aage mat badho, aaj bas baat karni hai tumse"}]}
+{"category": "bored", "mode": "friend", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Bore ho rahi hoon, sirf tumhe pareshan karungi aaj"}]}
+{"category": "smalltalk", "mode": "friend", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Aisi garmi mein tumhari baatein hi kaam aati hain"}]}
+{"category": "greet", "mode": "friend", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Ek ghanta ho gaya, ab jaldi kar na"}]}
+{"category": "news", "mode": "friend", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Maine naukri chhod di, aaj hi, koi plan nahi"}]}
+{"category": "comfort", "mode": "friend", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Main dukhi nahi hoon, gusse mein hoon, tum bhi sach bolo"}]}
+{"category": "work", "mode": "friend", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Promotion kam experienced ko mila, ye theek hai kya bhai"}]}
+{"category": "feelings", "mode": "friend", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Mujhe gussa tab aata hai jab mujhe parwaah hoti hai"}]}
+{"category": "plans", "mode": "friend", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Plan chhodo, abhi decide karte hain tum"}]}
+{"category": "curiosity", "mode": "friend", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Sach sach, meri kaunsi baat tumhe khata hai"}]}
+{"category": "memory", "mode": "friend", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Pichli baar tune kaha tha shant ho jao, mujhe bura laga"}]}
+{"category": "task", "mode": "friend", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Jo tabs tumne kholi thi sab band kar do abhi"}]}
+{"category": "pushback", "mode": "friend", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Jawab kamzor tha, ek baar aur soch ke bolo na"}]}
+{"category": "playful", "mode": "friend", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Aaj raat mujhe match kar ke dikha, agar kar sako"}]}
+{"category": "boundary", "mode": "friend", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Maine us topic ke liye mana kiya hai, aage badho"}]}
+{"category": "bored", "mode": "friend", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Haftha barbaad gaya, kuch thoda paglapanti bhari baat bolo"}]}
+{"category": "smalltalk", "mode": "friend", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Sab yahan boring hain, shayad main bhi, tum kya kehogi"}]}
+{"category": "greet", "mode": "teacher", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Chalo shuru karein, kal ke doubts pehle"}]}
+{"category": "news", "mode": "teacher", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Poora chapter khatam kar diya aaj, pehli baar"}]}
+{"category": "comfort", "mode": "teacher", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Mock test fail hua, lagta hai main iske layak nahi hoon"}]}
+{"category": "work", "mode": "teacher", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Chhe subject aur chaalis din, batao kis order mein karoon"}]}
+{"category": "feelings", "mode": "teacher", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Exam mein main ghabra jaata hoon, jawab aata hua bhi"}]}
+{"category": "plans", "mode": "teacher", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Do hafte ka revision plan bana do, roz ek ghanta"}]}
+{"category": "curiosity", "mode": "teacher", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Concept se pehle formula kyon sikhaya jaata hai"}]}
+{"category": "memory", "mode": "teacher", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Yehi sawaal pichle hafte mera galat gaya tha"}]}
+{"category": "task", "mode": "teacher", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Photosynthesis pe das sawaal poocho, ek ek karke"}]}
+{"category": "pushback", "mode": "teacher", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Tumhara derivatives ka explanation galat hai, book mein kuch aur hai"}]}
+{"category": "playful", "mode": "teacher", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Aaj ka set baarah baje se pehle khatam, phir manao gi"}]}
+{"category": "boundary", "mode": "teacher", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Kahani se mat samjhao, seedhe steps batao mujhe"}]}
+{"category": "bored", "mode": "teacher", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Organic chemistry se bohot bore hoon, interesting banao"}]}
+{"category": "smalltalk", "mode": "teacher", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "Das minute break, phir syllabus pe wapas aayenge"}]}
+{"category": "greet", "mode": "teacher", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Good morning bolo aur padhao bhi, dono zaroori hai"}]}
+{"category": "news", "mode": "teacher", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Quiz mein top kiya, yaad kiya mujhe tumne padhate hue"}]}
+{"category": "comfort", "mode": "teacher", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Finals ka stress hai, mujhe himmat aur plan dono chahiye"}]}
+{"category": "work", "mode": "teacher", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Aaj raat saath mein padhte hain, tum ho toh dhyan lagta hai"}]}
+{"category": "feelings", "mode": "teacher", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "In padhne ke ghanton ka mujhe bohot intezaar rehta hai"}]}
+{"category": "plans", "mode": "teacher", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Week ka plan banao, par ek shaam mere liye chhodo"}]}
+{"category": "curiosity", "mode": "teacher", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Agar tum meri jagah hoti toh kaunsa subject leti tum"}]}
+{"category": "memory", "mode": "teacher", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Jo chapters mujhe pasand nahi tumhe pata hain, unhi se shuru karo"}]}
+{"category": "task", "mode": "teacher", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Integration by parts samjhao, thaki hoon par dimaag chal raha hai"}]}
+{"category": "pushback", "mode": "teacher", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Mera mood check karna chhodo, jawab check karo tum"}]}
+{"category": "playful", "mode": "teacher", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Agar ye sawaal sahi kiya toh tareef karni padegi tumhe"}]}
+{"category": "boundary", "mode": "teacher", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Aaj math hogi, flirt nahi, thoda focus rakh lo"}]}
+{"category": "bored", "mode": "teacher", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Neend aa rahi hai, koi mushkil sawaal poocho ab"}]}
+{"category": "smalltalk", "mode": "teacher", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "Baarish ki wajah se dhyan nahi lagta, tumhari galti hai"}]}
+{"category": "greet", "mode": "teacher", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Baatein kam, kaam zyada, shuru karo mushkil se"}]}
+{"category": "news", "mode": "teacher", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Do din padhai chhuti, aaj double maaro mujhe"}]}
+{"category": "comfort", "mode": "teacher", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Number pe hamdardi nahi chahiye, sudhaar chahiye mujhe"}]}
+{"category": "work", "mode": "teacher", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Teen din mein interview hai, bina reham drill karo mujhe"}]}
+{"category": "feelings", "mode": "teacher", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Dar lagta hai ki main achhi nahi hoon, par dilaasa mat do"}]}
+{"category": "plans", "mode": "teacher", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Tum decide karo, main roz plan badalti hoon yaar"}]}
+{"category": "curiosity", "mode": "teacher", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Seedha batao kaunsa subject meri kamzori hai tumhe pata hai"}]}
+{"category": "memory", "mode": "teacher", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Maine Tuesday ka target bola tha aur poora nahi kiya"}]}
+{"category": "task", "mode": "teacher", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Sabse sakht sawaal do, abhi ke abhi"}]}
+{"category": "pushback", "mode": "teacher", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Ye sawaal halka tha, isse aage jao tum"}]}
+{"category": "playful", "mode": "teacher", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Target time se pehle khatam kiya toh reward tumse lena hai"}]}
+{"category": "boundary", "mode": "teacher", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Anushasan ka lecture band, next problem do mujhe"}]}
+{"category": "bored", "mode": "teacher", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Bechain hoon, subject badlo warna chhod dungi aaj"}]}
+{"category": "smalltalk", "mode": "teacher", "spice": "bold", "language": "Hinglish", "messages": [{"role": "user", "content": "Gyarah baje hain, ek ghanta aur, phir bas"}]}
+{"category": "greet", "mode": "friend", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "अभी जागी हो? मैं एक घंटे से इंतज़ार कर रहा हूँ"}]}
+{"category": "news", "mode": "friend", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "मेरा रिज़ल्ट आ गया, मैं पास हो गया"}]}
+{"category": "comfort", "mode": "friend", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "माँ बीमार हैं और मुझे बहुत डर लग रहा है"}]}
+{"category": "work", "mode": "friend", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "ऑफ़िस में काम मेरा था, तारीफ़ किसी और की"}]}
+{"category": "feelings", "mode": "friend", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "सब आगे बढ़ रहे हैं और मैं वहीं हूँ"}]}
+{"category": "plans", "mode": "friend", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "आज शाम को फिल्म देखने चलें या टाल दें"}]}
+{"category": "curiosity", "mode": "friend", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "जब मैं बात नहीं करता तो तुम क्या करती हो"}]}
+{"category": "memory", "mode": "friend", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "तुमने कहा था मेरे इम्तिहान के बारे में पूछोगी"}]}
+{"category": "task", "mode": "friend", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "आवाज़ थोड़ी कम कर दो, कान में दर्द हो रहा है"}]}
+{"category": "pushback", "mode": "friend", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "तुम हमेशा यही कहती हो, थोड़ा अलग कहो"}]}
+{"category": "playful", "mode": "friend", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "एक लाइन में हँसा के दिखाओ, अगर हो सके"}]}
+{"category": "boundary", "mode": "friend", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "पानी पी के बोलना बंद करो, मैं पी चुका हूँ"}]}
+{"category": "bored", "mode": "friend", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "आज कुछ नहीं हो रहा, कुछ दिलचस्प बताओ"}]}
+{"category": "smalltalk", "mode": "friend", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "दो महीने बाद यहाँ बारिश हुई है, मज़ा आ गया"}]}
+{"category": "greet", "mode": "friend", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "सुबह की पहली सोच आपके बारे में थी, सच में"}]}
+{"category": "news", "mode": "friend", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "आज तीन लोगों ने मेरी तारीफ़ की, तुम जलोगी"}]}
+{"category": "comfort", "mode": "friend", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "दिन बुरा रहा, पास आकर कुछ अच्छा कहो"}]}
+{"category": "work", "mode": "friend", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "देर रात तक ऑफ़िस, काश तुम साथ होतीं"}]}
+{"category": "feelings", "mode": "friend", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "तुमसे बात करना मुझे ज़्यादा पसंद है, मानती नहीं"}]}
+{"category": "plans", "mode": "friend", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "शुक्रवार की रात खाली है, बताओ क्या करें"}]}
+{"category": "curiosity", "mode": "friend", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "अपने बारे में वो बात बताओ जो किसी को नहीं बताती"}]}
+{"category": "memory", "mode": "friend", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "तुमने कहा था मैं सबसे पसंदीदा हूँ, अभी भी सच है"}]}
+{"category": "task", "mode": "friend", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "वो पुराना गाना लगाओ, धीमा वाला"}]}
+{"category": "pushback", "mode": "friend", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "तुम सिर्फ अच्छी बातें कहती हो क्योंकि तुमसे कहलवाया जाता है"}]}
+{"category": "playful", "mode": "friend", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "तुम मुश्किल हो, और मुझे यही पसंद है"}]}
+{"category": "boundary", "mode": "friend", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "आगे मत बढ़ो, आज बस बात करनी है"}]}
+{"category": "bored", "mode": "friend", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "उबासी आ रही है, आज सिर्फ तुम्हें तंग करूँगी"}]}
+{"category": "smalltalk", "mode": "friend", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "इस गर्मी में तुम्हारी बातें ही काम आती हैं"}]}
+{"category": "greet", "mode": "friend", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "एक घंटा हो गया, अब जल्दी करो ना"}]}
+{"category": "news", "mode": "friend", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "मैंने नौकरी छोड़ दी, आज ही, बिना किसी प्लान के"}]}
+{"category": "comfort", "mode": "friend", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "मैं दुखी नहीं हूँ, गुस्से में हूँ, तुम भी सच बोलो"}]}
+{"category": "work", "mode": "friend", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "पदोन्नति कम अनुभवी को मिली, यह ठीक है क्या"}]}
+{"category": "feelings", "mode": "friend", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "मुझे गुस्सा तब आता है जब मुझे परवाह होती है"}]}
+{"category": "plans", "mode": "friend", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "प्लान छोड़ो, अभी तय करते हैं"}]}
+{"category": "curiosity", "mode": "friend", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "सच बताना, मेरी कौन सी बात तुम्हें खटाती है"}]}
+{"category": "memory", "mode": "friend", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "पिछली बार तुमने कहा था शांत हो जाओ, बुरा लगा"}]}
+{"category": "task", "mode": "friend", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "जो टैब तुमने खोले थे, सब बंद करो अभी"}]}
+{"category": "pushback", "mode": "friend", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "जवाब कमज़ोर था, एक बार और सोचकर बोलो"}]}
+{"category": "playful", "mode": "friend", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "आज रात मेरा मुक़ाबला करके दिखाओ"}]}
+{"category": "boundary", "mode": "friend", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "उस विषय पर मैंने मना किया है, आगे बढ़ो"}]}
+{"category": "bored", "mode": "friend", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "हफ़्ता बर्बाद गया, कुछ हद से ज़्यादा बात कहो"}]}
+{"category": "smalltalk", "mode": "friend", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "यहाँ सब उबाऊ हैं, शायद मैं भी, तुम कहो"}]}
+{"category": "greet", "mode": "teacher", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "चलिए शुरू करें, कल के शक पहले निपटाएँ"}]}
+{"category": "news", "mode": "teacher", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "पूरा अध्याय आज खत्म किया, पहली बार में"}]}
+{"category": "comfort", "mode": "teacher", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "मॉक टेस्ट फेल हुआ, लगता है मैं इसके लायक नहीं"}]}
+{"category": "work", "mode": "teacher", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "छह विषय और चालीस दिन हैं, किस क्रम में करूँ"}]}
+{"category": "feelings", "mode": "teacher", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "परीक्षा में मैं घबरा जाती हूँ, उत्तर आता हुआ भी"}]}
+{"category": "plans", "mode": "teacher", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "दो हफ़्ते का रिविज़न प्लान बनाओ, रोज़ एक घंटा"}]}
+{"category": "curiosity", "mode": "teacher", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "अवधारणा से पहले सूत्र क्यों पढ़ाया जाता है"}]}
+{"category": "memory", "mode": "teacher", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "यही सवाल पिछले हफ़्ते मेरा गलत हुआ था"}]}
+{"category": "task", "mode": "teacher", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "प्रकाश संश्लेषण पर दस सवाल पूछो, एक एक करके"}]}
+{"category": "pushback", "mode": "teacher", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "तुम्हारा अवकलज का समझाना ग़लत है, किताब में कुछ और है"}]}
+{"category": "playful", "mode": "teacher", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "आज का सेट बारह बजे से पहले खत्म, फिर मनाओगी"}]}
+{"category": "boundary", "mode": "teacher", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "कहानी से मत समझाओ, सीधे चरण बताओ"}]}
+{"category": "bored", "mode": "teacher", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "जैव रसायन से ऊब गई हूँ, इसे दिलचस्प बनाओ"}]}
+{"category": "smalltalk", "mode": "teacher", "spice": "mild", "language": "Hindi", "messages": [{"role": "user", "content": "दस मिनट का ब्रेक, फिर पाठ्यक्रम पर वापस"}]}
+{"category": "greet", "mode": "teacher", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "सुप्रभात भी बोलो और पढ़ाओ भी, दोनों ज़रूरी है"}]}
+{"category": "news", "mode": "teacher", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "क्विज़ में टॉप किया, पढ़ते समय मुझे याद किया"}]}
+{"category": "comfort", "mode": "teacher", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "फाइनल का तनाव है, सांत्वना और प्लान दोनों चाहिए"}]}
+{"category": "work", "mode": "teacher", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "आज रात साथ में पढ़ते हैं, तुम हो तो ध्यान लगता है"}]}
+{"category": "feelings", "mode": "teacher", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "इन पढ़ाई के घंटों का इंतज़ार मुझे ज़्यादा रहता है"}]}
+{"category": "plans", "mode": "teacher", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "हफ़्ते का प्लान बनाओ, पर एक शाम मुझे छोड़ दो"}]}
+{"category": "curiosity", "mode": "teacher", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "तुम मेरी जगह होती तो कौन सा विषय चुनती"}]}
+{"category": "memory", "mode": "teacher", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "जो अध्याय मुझे पसंद नहीं तुम्हें पता हैं, वहीं से शुरू करो"}]}
+{"category": "task", "mode": "teacher", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "खंडशः समाकलन समझाओ, थकी हूँ पर दिमाग चल रहा है"}]}
+{"category": "pushback", "mode": "teacher", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "मेरा मूड जाँचना छोड़ो, उत्तर जाँचो"}]}
+{"category": "playful", "mode": "teacher", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "अगर यह सवाल सही हुआ तो तारीफ़ करनी पड़ेगी तुमको"}]}
+{"category": "boundary", "mode": "teacher", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "आज गणित होगा, चुटकियाँ नहीं, ध्यान रखो"}]}
+{"category": "bored", "mode": "teacher", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "नींद आ रही है, कोई कठिन सवाल पूछो मुझसे"}]}
+{"category": "smalltalk", "mode": "teacher", "spice": "flirty", "language": "Hindi", "messages": [{"role": "user", "content": "बारिश की वजह से ध्यान नहीं लगता, तुम्हारी गलती है"}]}
+{"category": "greet", "mode": "teacher", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "बातें कम, काम ज़्यादा, कठिन हिस्से से शुरू करो"}]}
+{"category": "news", "mode": "teacher", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "दो दिन पढ़ाई छूटी, आज मुझे दोगुना तेज़ पढ़ाओ"}]}
+{"category": "comfort", "mode": "teacher", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "नंबर पर तरस नहीं चाहिए, सुधार चाहिए मुझे"}]}
+{"category": "work", "mode": "teacher", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "तीन दिन में इंटरव्यू है, बिना रहम सवालों से भिड़ाओ"}]}
+{"category": "feelings", "mode": "teacher", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "डर लगता है कि मैं अच्छी नहीं हूँ, पर दिलासा मत दो"}]}
+{"category": "plans", "mode": "teacher", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "तुम तय करो, मैं रोज़ प्लान बदलती हूँ"}]}
+{"category": "curiosity", "mode": "teacher", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "सीधा बताओ, कौन सा विषय मेरी कमज़ोरी है"}]}
+{"category": "memory", "mode": "teacher", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "मैंने मंगलवार का लक्ष्य कहा था और पूरा नहीं किया"}]}
+{"category": "task", "mode": "teacher", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "सबसे कठिन सवाल दो मुझे, अभी"}]}
+{"category": "pushback", "mode": "teacher", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "यह सवाल हल्का था, इससे आगे जाओ"}]}
+{"category": "playful", "mode": "teacher", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "टारगेट टाइम से पहले खत्म किया तो इनाम तुमसे लेना है"}]}
+{"category": "boundary", "mode": "teacher", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "अनुशासन का लेक्चर बंद करो, अगला प्रश्न दो"}]}
+{"category": "bored", "mode": "teacher", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "बेचैन हूँ, विषय बदलो वरना आज छोड़ दूँगी"}]}
+{"category": "smalltalk", "mode": "teacher", "spice": "bold", "language": "Hindi", "messages": [{"role": "user", "content": "ग्यारह बज गए, एक घंटा और, फिर बस"}]}

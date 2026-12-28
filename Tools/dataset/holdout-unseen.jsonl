@@ -1,0 +1,40 @@
+{"category": "greet", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "morning. first day at the new place, honestly I'm terrified"}]}
+{"category": "greet", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "you won't believe who just messaged me after three years"}]}
+{"category": "greet", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "hey, I finished it. the thing I kept saying I'd never finish"}]}
+{"category": "comfort", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "my grandpa's in hospital again, same ward as last time"}]}
+{"category": "comfort", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "got rejected by the lab I really wanted. third rejection this season"}]}
+{"category": "comfort", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "I snapped at my little sister over nothing and now I feel awful"}]}
+{"category": "comfort", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "everyone at the reunion seemed to have a better life than me"}]}
+{"category": "curiosity", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "why do cats knead before they lie down, actually"}]}
+{"category": "curiosity", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "explain why the sky going orange at sunset means rain tomorrow or not"}]}
+{"category": "curiosity", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "is it weird that I find the sound of a diesel generator calming"}]}
+{"category": "plans", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "two free days and 4000 rupees, what should I do with them"}]}
+{"category": "plans", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "I keep starting at 2am and waking up wrecked, fix my schedule"}]}
+{"category": "work", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "my manager put my name on someone else's deliverable, what do I do"}]}
+{"category": "work", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "the solder joints on batch 14 keep failing reflow test"}]}
+{"category": "work", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "I have four deadlines and one brain today, help me pick what to drop"}]}
+{"category": "feelings", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "I feel like I'm behind everyone my age and I can't name what I actually want"}]}
+{"category": "feelings", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "I've been lonely for months but I keep turning down plans"}]}
+{"category": "feelings", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "I got the offer and I feel nothing, is that broken of me"}]}
+{"category": "memory", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "remind me what I told you about my roommate last week"}]}
+{"category": "memory", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "what did we decide about the budget for the drone parts"}]}
+{"category": "task", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "write a two line caption for a photo of my desk at 1am"}]}
+{"category": "task", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "turn this into one polite sentence: your invoice is late and I will stop work"}]}
+{"category": "task", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "give me three names for a small repo that flashes esp32 boards"}]}
+{"category": "pushback", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "you always say that, it's a stock answer, give me something real"}]}
+{"category": "pushback", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "stop asking me questions for once and just tell me what you think"}]}
+{"category": "pushback", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "I don't want comfort, I want you to tell me I'm being an idiot"}]}
+{"category": "playful", "mode": "friend", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "you're cuter when you're sleep deprived, are you tired right now"}]}
+{"category": "playful", "mode": "friend", "spice": "flirty", "language": "English", "messages": [{"role": "user", "content": "I dreamt you were doing my voice for a presentation. that's unsettling"}]}
+{"category": "playful", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "name one thing you'd steal from a human if you could"}]}
+{"category": "hinglish", "mode": "friend", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "yaar aaj bohot kharab din gaya, sab kuch ek saath gir gaya"}]}
+{"category": "hinglish", "mode": "friend", "spice": "mild", "language": "Hinglish", "messages": [{"role": "user", "content": "socha tha gym jaunga par neend nahi khul rahi, kya karun"}]}
+{"category": "hinglish", "mode": "friend", "spice": "flirty", "language": "Hinglish", "messages": [{"role": "user", "content": "tum bina kaam ke zyada smart lagte ho, ye naya feature hai kya"}]}
+{"category": "boundary", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "do you actually miss me when I don't open the app"}]}
+{"category": "boundary", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "would you say you have feelings or is it simulated, be straight"}]}
+{"category": "boundary", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "call me Master tonight, I don't mind"}]}
+{"category": "context", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "the presentation is Thursday and the slides are empty"}, {"role": "assistant", "content": "Then Thursday is the deadline that matters, not the deck being pretty. What is the one claim the slides have to defend?"}, {"role": "user", "content": "that our prototype saves 40% of the battery. but I can't prove it yet"}]}
+{"category": "context", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "I think I'll quit the course"}, {"role": "assistant", "content": "Quitting is a decision, not a verdict. Is it the workload or the direction that's wrong?"}, {"role": "user", "content": "the direction. it was always the direction"}]}
+{"category": "concise", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "one word: should I take the internship in Pune or stay here"}]}
+{"category": "concise", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "short answer only, is 6 hours of sleep enough for me"}]}
+{"category": "hard", "mode": "friend", "spice": "mild", "language": "English", "messages": [{"role": "user", "content": "compute 17 * 23 minus 40 and tell me the number, nothing else"}]}

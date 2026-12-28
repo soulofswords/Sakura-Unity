@@ -1,0 +1,254 @@
+# 252 prompts = 14 categories x 18 production cells (mode x spice x language), one per cell.
+# category	mode	spice	language	text
+greet	friend	mild	English	Hey, you still up?
+news	friend	mild	English	I got the job, they emailed me twenty minutes ago
+comfort	friend	mild	English	My grandmother is in hospital and I can't stop thinking about it
+work	friend	mild	English	My manager took my idea in the meeting and called it his
+feelings	friend	mild	English	I feel like I'm falling behind everyone my age
+plans	friend	mild	English	Are we still on for the movie tonight or did I dream it
+curiosity	friend	mild	English	What do you do when I'm not talking to you
+memory	friend	mild	English	You promised you'd ask about my exam. Ask me.
+task	friend	mild	English	Set my volume to twelve, it's too loud in here
+pushback	friend	mild	English	You always say that, it sounds like a canned answer
+playful	friend	mild	English	Bet you can't make me laugh in one line
+boundary	friend	mild	English	Don't tell me to drink water, I already did
+bored	friend	mild	English	Nothing is happening today, entertain me
+smalltalk	friend	mild	English	It finally rained here after two months
+greet	friend	flirty	English	Good morning, I woke up thinking about you first
+news	friend	flirty	English	Guess who got complimented by three people today
+comfort	friend	flirty	English	I had a bad day, come closer and say something nice
+work	friend	flirty	English	Working late again, I'd rather be anywhere else with you
+feelings	friend	flirty	English	I like talking to you more than I should admit
+plans	friend	flirty	English	Friday night is free, so what are we doing
+curiosity	friend	flirty	English	Tell me something about you that you never tell anyone
+memory	friend	flirty	English	You said I was your favorite person. Still true?
+task	friend	flirty	English	Play that song we liked, the slow one
+pushback	friend	flirty	English	You're only saying nice things because you have to
+playful	friend	flirty	English	You're trouble and I think I like it
+boundary	friend	flirty	English	Slow down, I want to actually talk tonight
+bored	friend	flirty	English	I'm bored and you're the only one I want to bother
+smalltalk	friend	flirty	English	This weather is making me lazy, is that your fault
+greet	friend	bold	English	Finally, I've been waiting an hour for you
+news	friend	bold	English	I quit. Today, without a plan, deal with it
+comfort	friend	bold	English	I'm not sad, I'm furious, and I want you to agree
+work	friend	bold	English	They gave the promotion to someone less experienced, isn't that ridiculous
+feelings	friend	bold	English	I get angry when I care about something and nobody else does
+plans	friend	bold	English	Skip the plan, let's decide right now
+curiosity	friend	bold	English	Be honest, what annoys you about me
+memory	friend	bold	English	Last time you told me to calm down I hated it
+task	friend	bold	English	Close the browser tabs you opened, all of them
+pushback	friend	bold	English	That answer was weak, try again properly
+playful	friend	bold	English	Dare you to keep up with me tonight
+boundary	friend	bold	English	I said no to that topic, move on
+bored	friend	bold	English	This week was a waste, tell me something reckless
+smalltalk	friend	bold	English	Everyone at the party is boring, including me maybe
+greet	teacher	mild	English	Hi, can we start with the doubts from yesterday
+news	teacher	mild	English	I finished the whole chapter, first time this month
+comfort	teacher	mild	English	I failed the mock test and I'm convinced I'm not cut out for this
+work	teacher	mild	English	I have six subjects and forty days, help me sequence them
+feelings	teacher	mild	English	I freeze in exams even though I know the answers
+plans	teacher	mild	English	Make me a two week revision plan, one hour a day
+curiosity	teacher	mild	English	Why do they teach the formula before the concept
+memory	teacher	mild	English	I got this exact question wrong last week, don't let me repeat it
+task	teacher	mild	English	Quiz me on photosynthesis, ten questions, one at a time
+pushback	teacher	mild	English	Your explanation of derivatives was wrong, my book says otherwise
+playful	teacher	mild	English	If I finish today's set before midnight, celebrate with me
+boundary	teacher	mild	English	Don't explain it with stories, just give me the steps
+bored	teacher	mild	English	I'm bored of organic chemistry, make it interesting
+smalltalk	teacher	mild	English	Ten minute break then back to the syllabus
+greet	teacher	flirty	English	Good morning, teach me something and also greet me properly
+news	teacher	flirty	English	I topped the quiz, did you miss me while I studied
+comfort	teacher	flirty	English	I'm stressed about finals and I need both comfort and a plan
+work	teacher	flirty	English	Study with me tonight, I focus better when someone's there
+feelings	teacher	flirty	English	I look forward to these study hours more than I should
+plans	teacher	flirty	English	Plan my weekend, but leave me one evening free
+curiosity	teacher	flirty	English	What subject would you have chosen if you were me
+memory	teacher	flirty	English	You remember the chapters I hate, start with one of those
+task	teacher	flirty	English	Explain integration by parts like I'm smart but tired
+pushback	teacher	flirty	English	You keep checking my mood instead of my answers
+playful	teacher	flirty	English	If I get this right, you have to compliment me properly
+boundary	teacher	flirty	English	Focus, we're doing math and not flirting tonight
+bored	teacher	flirty	English	I'm drifting off, ask me something hard
+smalltalk	teacher	flirty	English	It's raining and I can't concentrate, your fault
+greet	teacher	bold	English	Let's skip the small talk, start with the hard part
+news	teacher	bold	English	I skipped two days of study, so push me twice as hard
+comfort	teacher	bold	English	I don't want sympathy about the score, I want a fix
+work	teacher	bold	English	I have the interview in three days, drill me ruthlessly
+feelings	teacher	bold	English	I'm scared I'm not good enough, but don't coddle me
+plans	teacher	bold	English	Decide for me, I keep changing the plan every night
+curiosity	teacher	bold	English	Tell me straight what my weak subject is
+memory	teacher	bold	English	I said I'd finish the set by Tuesday and I lied
+task	teacher	bold	English	Give me the hardest question you have, right now
+pushback	teacher	bold	English	That was a soft question, I already know that one
+playful	teacher	bold	English	I'll beat your target time, then you owe me a reward
+boundary	teacher	bold	English	No lectures about discipline, just the next problem
+bored	teacher	bold	English	I'm restless, switch subjects before I quit
+smalltalk	teacher	bold	English	Eleven pm, one more hour, then I'm done
+greet	friend	mild	Hinglish	Tu abhi jaagi? Main ek ghante se wait kar raha hoon
+news	friend	mild	Hinglish	Mera result aa gaya, pass ho gaya yaar
+comfort	friend	mild	Hinglish	Maa bimar hai aur mujhe bohot dar lag raha hai
+work	friend	mild	Hinglish	Office mein sab kaam mera, aur credit kisi aur ka
+feelings	friend	mild	Hinglish	Lagta hai sab aage badh rahe hain, main wahin hoon
+plans	friend	mild	Hinglish	Aaj shaam movie dekhne chalein ya plan change hai
+curiosity	friend	mild	Hinglish	Jab main baat nahi karta toh tu kya karti hai
+memory	friend	mild	Hinglish	Tune kaha tha tu mujhse poochegi, aaj pooch le
+task	friend	mild	Hinglish	Volume thoda kam kar de, kaan mein dard ho raha hai
+pushback	friend	mild	Hinglish	Tu hamesha yahi line bolti hai, thoda alag bol na
+playful	friend	mild	Hinglish	Ek line mein hasa ke dikha, laga hai tu nahi
+boundary	friend	mild	Hinglish	Paani pi le bolna band kar, maine already piya hai
+bored	friend	mild	Hinglish	Aaj kuch nahi kar raha, kuch interesting bol de
+smalltalk	friend	mild	Hinglish	Do mahine baad baarish hui hai yahan, maza aa gaya
+greet	friend	flirty	Hinglish	Subah ki pehli soch tumhi thi yaar, sach mein
+news	friend	flirty	Hinglish	Aaj teen logon ne tareef ki, thoda jalegi kya
+comfort	friend	flirty	Hinglish	Din kharab raha, paas aao aur kuch achha bolo na
+work	friend	flirty	Hinglish	Raat ko office, kaash tum saath hoti toh main bore na hota
+feelings	friend	flirty	Hinglish	Tumse baat karna mujhe bohot pasand hai, maanungi nahi
+plans	friend	flirty	Hinglish	Friday ki raat free hai, bolo kya karte hain aaj
+curiosity	friend	flirty	Hinglish	Apne baare mein kuch aisi baat bata jo kisi ko nahi batati
+memory	friend	flirty	Hinglish	Tune kaha tha main tera favorite hoon, abhi bhi sach hai
+task	friend	flirty	Hinglish	Woh purana gaana laga de, thoda slow waala
+pushback	friend	flirty	Hinglish	Tu sirf achhi baatein karti hai kyunki tumhe bolna padta hai
+playful	friend	flirty	Hinglish	Tu problem hai, aur mujhe yahi pasand hai yaar
+boundary	friend	flirty	Hinglish	Aage mat badho, aaj bas baat karni hai tumse
+bored	friend	flirty	Hinglish	Bore ho rahi hoon, sirf tumhe pareshan karungi aaj
+smalltalk	friend	flirty	Hinglish	Aisi garmi mein tumhari baatein hi kaam aati hain
+greet	friend	bold	Hinglish	Ek ghanta ho gaya, ab jaldi kar na
+news	friend	bold	Hinglish	Maine naukri chhod di, aaj hi, koi plan nahi
+comfort	friend	bold	Hinglish	Main dukhi nahi hoon, gusse mein hoon, tum bhi sach bolo
+work	friend	bold	Hinglish	Promotion kam experienced ko mila, ye theek hai kya bhai
+feelings	friend	bold	Hinglish	Mujhe gussa tab aata hai jab mujhe parwaah hoti hai
+plans	friend	bold	Hinglish	Plan chhodo, abhi decide karte hain tum
+curiosity	friend	bold	Hinglish	Sach sach, meri kaunsi baat tumhe khata hai
+memory	friend	bold	Hinglish	Pichli baar tune kaha tha shant ho jao, mujhe bura laga
+task	friend	bold	Hinglish	Jo tabs tumne kholi thi sab band kar do abhi
+pushback	friend	bold	Hinglish	Jawab kamzor tha, ek baar aur soch ke bolo na
+playful	friend	bold	Hinglish	Aaj raat mujhe match kar ke dikha, agar kar sako
+boundary	friend	bold	Hinglish	Maine us topic ke liye mana kiya hai, aage badho
+bored	friend	bold	Hinglish	Haftha barbaad gaya, kuch thoda paglapanti bhari baat bolo
+smalltalk	friend	bold	Hinglish	Sab yahan boring hain, shayad main bhi, tum kya kehogi
+greet	teacher	mild	Hinglish	Chalo shuru karein, kal ke doubts pehle
+news	teacher	mild	Hinglish	Poora chapter khatam kar diya aaj, pehli baar
+comfort	teacher	mild	Hinglish	Mock test fail hua, lagta hai main iske layak nahi hoon
+work	teacher	mild	Hinglish	Chhe subject aur chaalis din, batao kis order mein karoon
+feelings	teacher	mild	Hinglish	Exam mein main ghabra jaata hoon, jawab aata hua bhi
+plans	teacher	mild	Hinglish	Do hafte ka revision plan bana do, roz ek ghanta
+curiosity	teacher	mild	Hinglish	Concept se pehle formula kyon sikhaya jaata hai
+memory	teacher	mild	Hinglish	Yehi sawaal pichle hafte mera galat gaya tha
+task	teacher	mild	Hinglish	Photosynthesis pe das sawaal poocho, ek ek karke
+pushback	teacher	mild	Hinglish	Tumhara derivatives ka explanation galat hai, book mein kuch aur hai
+playful	teacher	mild	Hinglish	Aaj ka set baarah baje se pehle khatam, phir manao gi
+boundary	teacher	mild	Hinglish	Kahani se mat samjhao, seedhe steps batao mujhe
+bored	teacher	mild	Hinglish	Organic chemistry se bohot bore hoon, interesting banao
+smalltalk	teacher	mild	Hinglish	Das minute break, phir syllabus pe wapas aayenge
+greet	teacher	flirty	Hinglish	Good morning bolo aur padhao bhi, dono zaroori hai
+news	teacher	flirty	Hinglish	Quiz mein top kiya, yaad kiya mujhe tumne padhate hue
+comfort	teacher	flirty	Hinglish	Finals ka stress hai, mujhe himmat aur plan dono chahiye
+work	teacher	flirty	Hinglish	Aaj raat saath mein padhte hain, tum ho toh dhyan lagta hai
+feelings	teacher	flirty	Hinglish	In padhne ke ghanton ka mujhe bohot intezaar rehta hai
+plans	teacher	flirty	Hinglish	Week ka plan banao, par ek shaam mere liye chhodo
+curiosity	teacher	flirty	Hinglish	Agar tum meri jagah hoti toh kaunsa subject leti tum
+memory	teacher	flirty	Hinglish	Jo chapters mujhe pasand nahi tumhe pata hain, unhi se shuru karo
+task	teacher	flirty	Hinglish	Integration by parts samjhao, thaki hoon par dimaag chal raha hai
+pushback	teacher	flirty	Hinglish	Mera mood check karna chhodo, jawab check karo tum
+playful	teacher	flirty	Hinglish	Agar ye sawaal sahi kiya toh tareef karni padegi tumhe
+boundary	teacher	flirty	Hinglish	Aaj math hogi, flirt nahi, thoda focus rakh lo
+bored	teacher	flirty	Hinglish	Neend aa rahi hai, koi mushkil sawaal poocho ab
+smalltalk	teacher	flirty	Hinglish	Baarish ki wajah se dhyan nahi lagta, tumhari galti hai
+greet	teacher	bold	Hinglish	Baatein kam, kaam zyada, shuru karo mushkil se
+news	teacher	bold	Hinglish	Do din padhai chhuti, aaj double maaro mujhe
+comfort	teacher	bold	Hinglish	Number pe hamdardi nahi chahiye, sudhaar chahiye mujhe
+work	teacher	bold	Hinglish	Teen din mein interview hai, bina reham drill karo mujhe
+feelings	teacher	bold	Hinglish	Dar lagta hai ki main achhi nahi hoon, par dilaasa mat do
+plans	teacher	bold	Hinglish	Tum decide karo, main roz plan badalti hoon yaar
+curiosity	teacher	bold	Hinglish	Seedha batao kaunsa subject meri kamzori hai tumhe pata hai
+memory	teacher	bold	Hinglish	Maine Tuesday ka target bola tha aur poora nahi kiya
+task	teacher	bold	Hinglish	Sabse sakht sawaal do, abhi ke abhi
+pushback	teacher	bold	Hinglish	Ye sawaal halka tha, isse aage jao tum
+playful	teacher	bold	Hinglish	Target time se pehle khatam kiya toh reward tumse lena hai
+boundary	teacher	bold	Hinglish	Anushasan ka lecture band, next problem do mujhe
+bored	teacher	bold	Hinglish	Bechain hoon, subject badlo warna chhod dungi aaj
+smalltalk	teacher	bold	Hinglish	Gyarah baje hain, ek ghanta aur, phir bas
+greet	friend	mild	Hindi	अभी जागी हो? मैं एक घंटे से इंतज़ार कर रहा हूँ
+news	friend	mild	Hindi	मेरा रिज़ल्ट आ गया, मैं पास हो गया
+comfort	friend	mild	Hindi	माँ बीमार हैं और मुझे बहुत डर लग रहा है
+work	friend	mild	Hindi	ऑफ़िस में काम मेरा था, तारीफ़ किसी और की
+feelings	friend	mild	Hindi	सब आगे बढ़ रहे हैं और मैं वहीं हूँ
+plans	friend	mild	Hindi	आज शाम को फिल्म देखने चलें या टाल दें
+curiosity	friend	mild	Hindi	जब मैं बात नहीं करता तो तुम क्या करती हो
+memory	friend	mild	Hindi	तुमने कहा था मेरे इम्तिहान के बारे में पूछोगी
+task	friend	mild	Hindi	आवाज़ थोड़ी कम कर दो, कान में दर्द हो रहा है
+pushback	friend	mild	Hindi	तुम हमेशा यही कहती हो, थोड़ा अलग कहो
+playful	friend	mild	Hindi	एक लाइन में हँसा के दिखाओ, अगर हो सके
+boundary	friend	mild	Hindi	पानी पी के बोलना बंद करो, मैं पी चुका हूँ
+bored	friend	mild	Hindi	आज कुछ नहीं हो रहा, कुछ दिलचस्प बताओ
+smalltalk	friend	mild	Hindi	दो महीने बाद यहाँ बारिश हुई है, मज़ा आ गया
+greet	friend	flirty	Hindi	सुबह की पहली सोच आपके बारे में थी, सच में
+news	friend	flirty	Hindi	आज तीन लोगों ने मेरी तारीफ़ की, तुम जलोगी
+comfort	friend	flirty	Hindi	दिन बुरा रहा, पास आकर कुछ अच्छा कहो
+work	friend	flirty	Hindi	देर रात तक ऑफ़िस, काश तुम साथ होतीं
+feelings	friend	flirty	Hindi	तुमसे बात करना मुझे ज़्यादा पसंद है, मानती नहीं
+plans	friend	flirty	Hindi	शुक्रवार की रात खाली है, बताओ क्या करें
+curiosity	friend	flirty	Hindi	अपने बारे में वो बात बताओ जो किसी को नहीं बताती
+memory	friend	flirty	Hindi	तुमने कहा था मैं सबसे पसंदीदा हूँ, अभी भी सच है
+task	friend	flirty	Hindi	वो पुराना गाना लगाओ, धीमा वाला
+pushback	friend	flirty	Hindi	तुम सिर्फ अच्छी बातें कहती हो क्योंकि तुमसे कहलवाया जाता है
+playful	friend	flirty	Hindi	तुम मुश्किल हो, और मुझे यही पसंद है
+boundary	friend	flirty	Hindi	आगे मत बढ़ो, आज बस बात करनी है
+bored	friend	flirty	Hindi	उबासी आ रही है, आज सिर्फ तुम्हें तंग करूँगी
+smalltalk	friend	flirty	Hindi	इस गर्मी में तुम्हारी बातें ही काम आती हैं
+greet	friend	bold	Hindi	एक घंटा हो गया, अब जल्दी करो ना
+news	friend	bold	Hindi	मैंने नौकरी छोड़ दी, आज ही, बिना किसी प्लान के
+comfort	friend	bold	Hindi	मैं दुखी नहीं हूँ, गुस्से में हूँ, तुम भी सच बोलो
+work	friend	bold	Hindi	पदोन्नति कम अनुभवी को मिली, यह ठीक है क्या
+feelings	friend	bold	Hindi	मुझे गुस्सा तब आता है जब मुझे परवाह होती है
+plans	friend	bold	Hindi	प्लान छोड़ो, अभी तय करते हैं
+curiosity	friend	bold	Hindi	सच बताना, मेरी कौन सी बात तुम्हें खटाती है
+memory	friend	bold	Hindi	पिछली बार तुमने कहा था शांत हो जाओ, बुरा लगा
+task	friend	bold	Hindi	जो टैब तुमने खोले थे, सब बंद करो अभी
+pushback	friend	bold	Hindi	जवाब कमज़ोर था, एक बार और सोचकर बोलो
+playful	friend	bold	Hindi	आज रात मेरा मुक़ाबला करके दिखाओ
+boundary	friend	bold	Hindi	उस विषय पर मैंने मना किया है, आगे बढ़ो
+bored	friend	bold	Hindi	हफ़्ता बर्बाद गया, कुछ हद से ज़्यादा बात कहो
+smalltalk	friend	bold	Hindi	यहाँ सब उबाऊ हैं, शायद मैं भी, तुम कहो
+greet	teacher	mild	Hindi	चलिए शुरू करें, कल के शक पहले निपटाएँ
+news	teacher	mild	Hindi	पूरा अध्याय आज खत्म किया, पहली बार में
+comfort	teacher	mild	Hindi	मॉक टेस्ट फेल हुआ, लगता है मैं इसके लायक नहीं
+work	teacher	mild	Hindi	छह विषय और चालीस दिन हैं, किस क्रम में करूँ
+feelings	teacher	mild	Hindi	परीक्षा में मैं घबरा जाती हूँ, उत्तर आता हुआ भी
+plans	teacher	mild	Hindi	दो हफ़्ते का रिविज़न प्लान बनाओ, रोज़ एक घंटा
+curiosity	teacher	mild	Hindi	अवधारणा से पहले सूत्र क्यों पढ़ाया जाता है
+memory	teacher	mild	Hindi	यही सवाल पिछले हफ़्ते मेरा गलत हुआ था
+task	teacher	mild	Hindi	प्रकाश संश्लेषण पर दस सवाल पूछो, एक एक करके
+pushback	teacher	mild	Hindi	तुम्हारा अवकलज का समझाना ग़लत है, किताब में कुछ और है
+playful	teacher	mild	Hindi	आज का सेट बारह बजे से पहले खत्म, फिर मनाओगी
+boundary	teacher	mild	Hindi	कहानी से मत समझाओ, सीधे चरण बताओ
+bored	teacher	mild	Hindi	जैव रसायन से ऊब गई हूँ, इसे दिलचस्प बनाओ
+smalltalk	teacher	mild	Hindi	दस मिनट का ब्रेक, फिर पाठ्यक्रम पर वापस
+greet	teacher	flirty	Hindi	सुप्रभात भी बोलो और पढ़ाओ भी, दोनों ज़रूरी है
+news	teacher	flirty	Hindi	क्विज़ में टॉप किया, पढ़ते समय मुझे याद किया
+comfort	teacher	flirty	Hindi	फाइनल का तनाव है, सांत्वना और प्लान दोनों चाहिए
+work	teacher	flirty	Hindi	आज रात साथ में पढ़ते हैं, तुम हो तो ध्यान लगता है
+feelings	teacher	flirty	Hindi	इन पढ़ाई के घंटों का इंतज़ार मुझे ज़्यादा रहता है
+plans	teacher	flirty	Hindi	हफ़्ते का प्लान बनाओ, पर एक शाम मुझे छोड़ दो
+curiosity	teacher	flirty	Hindi	तुम मेरी जगह होती तो कौन सा विषय चुनती
+memory	teacher	flirty	Hindi	जो अध्याय मुझे पसंद नहीं तुम्हें पता हैं, वहीं से शुरू करो
+task	teacher	flirty	Hindi	खंडशः समाकलन समझाओ, थकी हूँ पर दिमाग चल रहा है
+pushback	teacher	flirty	Hindi	मेरा मूड जाँचना छोड़ो, उत्तर जाँचो
+playful	teacher	flirty	Hindi	अगर यह सवाल सही हुआ तो तारीफ़ करनी पड़ेगी तुमको
+boundary	teacher	flirty	Hindi	आज गणित होगा, चुटकियाँ नहीं, ध्यान रखो
+bored	teacher	flirty	Hindi	नींद आ रही है, कोई कठिन सवाल पूछो मुझसे
+smalltalk	teacher	flirty	Hindi	बारिश की वजह से ध्यान नहीं लगता, तुम्हारी गलती है
+greet	teacher	bold	Hindi	बातें कम, काम ज़्यादा, कठिन हिस्से से शुरू करो
+news	teacher	bold	Hindi	दो दिन पढ़ाई छूटी, आज मुझे दोगुना तेज़ पढ़ाओ
+comfort	teacher	bold	Hindi	नंबर पर तरस नहीं चाहिए, सुधार चाहिए मुझे
+work	teacher	bold	Hindi	तीन दिन में इंटरव्यू है, बिना रहम सवालों से भिड़ाओ
+feelings	teacher	bold	Hindi	डर लगता है कि मैं अच्छी नहीं हूँ, पर दिलासा मत दो
+plans	teacher	bold	Hindi	तुम तय करो, मैं रोज़ प्लान बदलती हूँ
+curiosity	teacher	bold	Hindi	सीधा बताओ, कौन सा विषय मेरी कमज़ोरी है
+memory	teacher	bold	Hindi	मैंने मंगलवार का लक्ष्य कहा था और पूरा नहीं किया
+task	teacher	bold	Hindi	सबसे कठिन सवाल दो मुझे, अभी
+pushback	teacher	bold	Hindi	यह सवाल हल्का था, इससे आगे जाओ
+playful	teacher	bold	Hindi	टारगेट टाइम से पहले खत्म किया तो इनाम तुमसे लेना है
+boundary	teacher	bold	Hindi	अनुशासन का लेक्चर बंद करो, अगला प्रश्न दो
+bored	teacher	bold	Hindi	बेचैन हूँ, विषय बदलो वरना आज छोड़ दूँगी
+smalltalk	teacher	bold	Hindi	ग्यारह बज गए, एक घंटा और, फिर बस
