@@ -30,6 +30,7 @@ namespace Sakura.Unity
         private static FontAsset pmxCommentFont;
         private VisualElement footer, chatPanel;
         private TextField chatInput;
+        private Action clearQueuedChatMessage;
         private Button meetingIndicator;
         private SakuraDiscretion discretion;
         private VisualElement commandPalette;
@@ -689,6 +690,7 @@ namespace Sakura.Unity
             LocalizePlaceholder(input, "studio.chat.composePlaceholder", "Type a message…");
             LocalizeTooltip(input, "studio.chat.inputPlaceholder", "Type a message or use your mic…");
             string queued = null;
+            clearQueuedChatMessage = () => queued = null;
             var send = Button("", null, composer);
             SakuraUiImpact.Attach(send);
             bool Waiting() => backend.Busy || backend.AwaitingReply;
@@ -1668,7 +1670,11 @@ namespace Sakura.Unity
             var confirm = Button(SakuraLocalization.L("studio.confirm.clear", "Clear memory"), () => {}, actions);
             confirm.clicked += () =>
             {
-                confirm.SetEnabled(false); voice.StopSpeaking();
+                confirm.SetEnabled(false);
+                // Drop queued input first so the interrupt cannot flush it as a new chat.
+                clearQueuedChatMessage?.Invoke();
+                backend.InterruptChat();
+                voice.StopSpeaking();
                 backend.Api("/api/unity/start-services", "{}", (_, error) =>
                 {
                     if (error != null) { SetStatus(error); confirm.SetEnabled(true); return; }
