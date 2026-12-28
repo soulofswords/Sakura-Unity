@@ -25,6 +25,7 @@ namespace Sakura.Unity
             internal Action<float> Apply;
             internal float PreviewUntil;
             internal string Source;
+            internal bool StarterAccessory;
         }
         public sealed class ActionEntry { public string Id, Name, Hotkey; internal string Source; internal Action Run; }
         [Serializable] sealed class SavedEntry { public string id, label, hotkey, source; public float strength = 1; }
@@ -40,6 +41,7 @@ namespace Sakura.Unity
 #if SAKURA_PREVIEW_VERIFY
         internal bool ReplyExpressionApplied => reaction != null && reactionWeight > .005f;
 #endif
+        SakuraMasterPortrait portrait;
         CubismModel cubism;
         Vrm10Instance vrm;
         string preference;
@@ -56,9 +58,10 @@ namespace Sakura.Unity
         {
             using (var digest = SHA256.Create()) return "sakura-expressions:" + BitConverter.ToString(digest.ComputeHash(Encoding.UTF8.GetBytes(modelKey.Replace('\\', '/').ToLowerInvariant()))).Replace("-", "");
         }
-        public void Initialize(string modelKey, SakuraIdleMotion idle)
+        public void Initialize(string modelKey, SakuraIdleMotion idle, bool starterMascot = false)
         {
             if (preference != null) throw new InvalidOperationException("Expressions already initialized.");
+            portrait = GetComponent<SakuraMasterPortrait>();
             preference = PreferenceKey(modelKey);
             cubism = GetComponent<CubismModel>(); vrm = GetComponent<Vrm10Instance>();
             if (vrm != null)
@@ -108,6 +111,16 @@ namespace Sakura.Unity
                     }
                 }
                 catch (Exception error) { Debug.LogWarning("Expression preferences could not be read: " + error.Message); }
+            }
+            if (starterMascot)
+            {
+                // Despite the filenames these two expressions write 1 = visible.
+                foreach (var e in entries)
+                {
+                    if (e.Id == "expression:Glassesoff.exp3.json" || e.Id == "expression:Floweroff.exp3.json")
+                        e.Active = e.StarterAccessory = true;
+                    else if (e.Id == "expression:Glassesdown.exp3.json") e.StarterAccessory = true;
+                }
             }
             AssignDefaults(); Save();
         }
@@ -363,6 +376,8 @@ namespace Sakura.Unity
         {
             if (head || !SetMood("surprised", 1.6f)) SetMood(head ? "happy" : "amused", 1.6f);
         }
+        bool HasManualPose() => entries.Any(e => !e.StarterAccessory && (e.Active || e.PreviewUntil > Time.unscaledTime));
+
         bool SetMood(string mood, float seconds)
         {
             string pattern = mood switch
@@ -375,7 +390,7 @@ namespace Sakura.Unity
                 "sparkle" => @"sparkl|twinkl|star.?eyes|キラ|きら|星目|星星眼|happy|smile",
                 _ => null
             };
-            if (pattern == null || entries.Any(entry => entry.Active || entry.PreviewUntil > Time.unscaledTime)) return false;
+            if (pattern == null || HasManualPose()) return false;
             const string unsafeNames = @"outfit|cloth|dress|nude|undress|remove|toggle|accessor|stocking|weapon|hide|衣|服|脱|消|口|mouth|blink|ウィンク|まばたき|eyeclose";
             var chosen = entries.FirstOrDefault(entry => !entry.Id.StartsWith("motion:", StringComparison.Ordinal) && !System.Text.RegularExpressions.Regex.IsMatch(entry.Name + " " + entry.Label, unsafeNames, System.Text.RegularExpressions.RegexOptions.IgnoreCase)
                 && System.Text.RegularExpressions.Regex.IsMatch(entry.Name + " " + entry.Label, pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase));
@@ -465,7 +480,7 @@ namespace Sakura.Unity
         void Update()
         {
             RestoreParameters();
-            bool automatic = reaction != null && reactionUntil > Time.unscaledTime && !entries.Any(entry => entry.Active || entry.PreviewUntil > Time.unscaledTime);
+            bool automatic = reaction != null && reactionUntil > Time.unscaledTime && !HasManualPose();
             reactionWeight = Mathf.Lerp(reactionWeight, automatic ? .65f : 0, 1 - Mathf.Exp(-Mathf.Min(Time.unscaledDeltaTime, .1f) / .28f));
             if (Application.isFocused && !SuspendHotkeys)
             {
@@ -477,16 +492,17 @@ namespace Sakura.Unity
         public void ApplyNow()
         {
             if (cubismSmile != null && reaction == cubismSmile && reactionWeight > .005f
-                && !entries.Any(entry => entry.Active || entry.PreviewUntil > Time.unscaledTime))
+                && !HasManualPose())
                 cubismSmile.Apply(reactionWeight);
             foreach (var entry in entries)
             {
                 bool active = entry.Active || entry.PreviewUntil > Time.unscaledTime;
                 if (active) { entry.Apply(entry.Strength); applied.Add(entry); }
-                else if (entry == reaction && reactionWeight > .005f && !entries.Any(manual => manual.Active || manual.PreviewUntil > Time.unscaledTime))
+                else if (entry == reaction && reactionWeight > .005f && !HasManualPose())
                 { entry.Apply(entry.Strength * reactionWeight); applied.Add(entry); }
                 else if (applied.Remove(entry) && (cubism == null || entry.Id.StartsWith("motion:", StringComparison.Ordinal))) entry.Apply(0);
             }
+            if (portrait) portrait.Sync();
         }
         public void OnLateUpdate() { if (isActiveAndEnabled && cubism != null) ApplyNow(); }
         void LateUpdate() { if (cubism == null) { if (vrm == null) ApplyNow(); } else if (!HasUpdateController) OnLateUpdate(); }

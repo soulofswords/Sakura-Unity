@@ -24,7 +24,7 @@ Everything under `Packages/` and `Assets/Live2D/` is third-party code with its o
 | MMD Loader (`com.yohawing.mmd-loader`) | `Packages/com.yohawing.mmd-loader` | MIT, © 2026 yohawing (`LICENSE`). The native `mmd_runtime_ffi` builds for Windows, Android, iOS and macOS ship under the same terms. |
 | WebView Toolkit (`com.webviewtoolkit.core`) | `Packages/com.webviewtoolkit.core` | MIT, © 2026 WebView Toolkit (`LICENSE`). |
 | Live2D Cubism SDK for Unity | `Assets/Live2D/Cubism` | Proprietary, not GPL. `LICENSE.md` and `NOTICE.md` / `NOTICE.ja.md` in that folder, plus the [Live2D proprietary software licence agreement](https://www.live2d.com/eula/live2d-proprietary-software-license-agreement_en.html) and [SDK publication terms](https://www.live2d.com/en/sdk/license/). Combining it with Sakura source is covered by the optional permission in `LICENSE-EXCEPTIONS.md`. |
-| Sample avatar fixtures | `Assets/Resources/Sakura/SampleAvatar` | MIT, © 2026 yohawing (`LICENSE.txt`). |
+| Bundled sample avatar | `Assets/Resources/Sakura/SampleAvatar` | The Sakura mascot, authored for this project; no third-party terms. |
 | Unity packages | `Packages/manifest.json` | Each `com.unity.*` package is used under Unity's own terms. |
 
 Imported PMX, PMD, VRM and Live2D characters, their textures, motions and voices are not part of this repository and are not covered by its licence. Obtain the creator's or publisher's permission before sharing any model you import.

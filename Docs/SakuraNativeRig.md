@@ -1,0 +1,11 @@
+# Sakura native face
+
+This version supersedes the portrait shader. The Unity starter loads Sakura.moc3 and master.png directly. The face uses standard Cubism materials. The Unity-only costume and hair finish is optional. The standalone package uses the original 8192 body and outfit atlas plus a 4096 face atlas. Unity keeps its smaller body textures. Unity initializes glasses and flowers on. In other hosts the native defaults are off and ParamGlasses and ParamFlower can be set to 1 for the reference appearance.
+
+The rig contains 1,021 ArtMeshes, 77 warp deformers, 103 parameters and 17 masked drawables. See notes.json for the full mesh list, grid widths, clipping references and parameter lists. layers.json lists source assets and placement. cuts.json lists the 43 new face, accessory and hair islands. The working builder is native/rig.py in the Office16 workspace. It requires the existing local moc3 module, Detail/fr.py and Office16 assets. The source folder here is a snapshot. It is not a Cubism Editor project.
+
+The eye whites clip the independently moving irises, pupils and catchlights. The upper and lower lashes, closed eyelids, brows, frames, temples, glints, blossoms, earrings, crown, center fringe, side wings and locks have separate meshes. The mouth cavity, lip, gloss, open contour, teeth and tongue are separate. The teeth and tongue are trimmed to the opening in the artwork and share the mouth deformation. They use PSD clipping and do not rely on a live cavity mask. The original image was flat, so concealed hair and skin are inferred. Close-ups can show color transitions under the temples and near the hair or collar. The face is not pixel-identical across poses.
+
+Checks included Cubism Core consistency and randomized poses, the expression, motion and physics IDs, the PSD layer set, Unity Play Mode renders and the three accessory bindings. The audit reports two informational items including absent tap regions. No webcam, installed VTube Studio, or standalone player build was tested. The source PSD is editable. No .cmo3 was generated.
+
+The previous folder contains the pre-change PSD, model, manifest and selected Unity assets. The standalone folder retains unused older face textures for compatibility. The old shader assets are present but the starter no longer attaches the portrait component.

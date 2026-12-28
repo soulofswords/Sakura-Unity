@@ -96,11 +96,32 @@ namespace Sakura.Unity
                 .07f * Mathf.Sin(seconds * 1.36f), .09f * Mathf.Sin(seconds * .73f));
         }
 
+        private Vector3 moodTilt, targetTilt;
+        private float moodUntil;
+        public static Vector3 MoodTilt(string mood)
+        {
+            switch ((mood ?? "").ToLowerInvariant())
+            {
+                case "happy": case "amused": case "excited": case "joy": return new Vector3(-3, 0, 4);
+                case "sad": case "concerned": case "worried": return new Vector3(5, 0, -2);
+                case "curious": case "surprised": return new Vector3(-2, 2, -6);
+                case "shy": case "embarrassed": return new Vector3(4, -4, 3);
+                case "focused": case "serious": return new Vector3(2, 0, 0);
+                default: return Vector3.zero;
+            }
+        }
+
+        internal void SpeakMood(string mood, float seconds)
+        {
+            targetTilt = MoodTilt(mood);
+            moodUntil = Time.unscaledTime + Mathf.Max(0, seconds);
+        }
+
         void SwayLive2D()
         {
             if (!Companion || !IdleMotions || clips.Count != 0 || Sway <= 0 || (playback != null && playback.Playing)) return;
             var dt = Mathf.Min(Time.deltaTime, .05f);
-            var headTurn = IdleTurn(time) * (Sway * idleBlend);
+            var headTurn = IdleTurn(time) * (Sway * idleBlend) + new Vector3(moodTilt.y, -moodTilt.x, moodTilt.z) * idleBlend;
             torso = Vector3.Lerp(torso, headTurn, 1 - Mathf.Exp(-4 * dt));
             Offset("ParamAngleX", headTurn.x);
             Offset("ParamAngleY", headTurn.y);
@@ -233,6 +254,8 @@ namespace Sakura.Unity
         {
             foreach (var item in offsets) if (item.Key != null && item.Key.localRotation.Equals(item.Value.after)) item.Key.localRotation = item.Value.before;
             offsets.Clear();
+            moodTilt = Vector3.Lerp(moodTilt, Time.unscaledTime < moodUntil && !MotionOwned ? targetTilt : Vector3.zero,
+                1 - Mathf.Exp(-Time.unscaledDeltaTime * 5f));
             if (MotionOwned) { poseTime = idleBlend = 0; posePhase = 0; torso = Vector3.zero; hair = hairVelocity = 0; return; }
             idleBlend = Mathf.MoveTowards(idleBlend, Companion && IdleMotions ? 1 : 0, Mathf.Min(Time.deltaTime, .05f) * 1.5f);
             time += Mathf.Min(Time.deltaTime, .05f);
@@ -291,6 +314,8 @@ namespace Sakura.Unity
             if (IdleMotions)
             {
                 // Head leads the neck and upper body. Use local offsets so the feet stay planted.
+                Rotate(head, moodTilt * (.75f * Mathf.Deg2Rad * idleBlend));
+                Rotate(chest, moodTilt * (.25f * Mathf.Deg2Rad * idleBlend));
                 float amount = Sway * idleBlend;
                 var look = IdleTurn(time) * amount;
                 var follow = IdleTurn(Mathf.Max(0, time - .22f)) * amount;

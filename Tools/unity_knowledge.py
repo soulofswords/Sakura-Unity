@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import posixpath
 import re
+import stat
 from xml.etree import ElementTree
 import zipfile
 
@@ -154,7 +155,9 @@ def install():
             for row in current['files']:
                 relative = row['path']
                 path = root / relative
-                if path.is_symlink() or path.is_junction() or path.resolve() != path:
+                info = path.lstat()
+                if (stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) &
+                        stat.FILE_ATTRIBUTE_REPARSE_POINT or path.resolve() != path):
                     raise ValueError('A file became a link. Review again.')
                 with path.open('rb') as handle:
                     data = handle.read(row['bytes'] + 1)

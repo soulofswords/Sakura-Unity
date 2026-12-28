@@ -1,6 +1,8 @@
 {
   "studio.lounge.desktop": "Computer use",
   "studio.lounge.desktopHint": "Describe what Sakura should do on this PC, then start the task.",
+  "studio.lounge.games": "More games",
+  "studio.lounge.feeding": "Feed Sakura",
   "settings.startup.title": "Windows startup",
   "settings.startup.run": "Open Sakura when I sign in",
   "settings.startup.resume": "Sakura opens in Companion with your saved AI provider and model.",
@@ -184,7 +186,7 @@
   "settings.comfy.already": "ComfyUI is already installed at",
   "settings.comfy.unreadable": "The ComfyUI installer returned an unreadable response.",
   "settings.comfy.check": "Check ComfyUI installer",
-  "settings.comfy.install": "Install ComfyUI (about 2 GB)",
+  "settings.comfy.install": "Install ComfyUI (up to 4.2 GB)",
   "settings.comfy.cancel": "Cancel ComfyUI download",
   "settings.comfy.started": "ComfyUI download started. Progress is checked by refreshing this card.",
   "settings.comfy.cancelled": "ComfyUI install cancelled. Partial files are kept for resume.",

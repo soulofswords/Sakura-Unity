@@ -274,29 +274,38 @@ namespace Sakura.Unity
                 card = Card(SakuraLocalization.L("settings.web.title", "Web search")); Check(card, SakuraLocalization.L("settings.web.allow", "Allow web search"), "web_search_enabled"); Field(card, SakuraLocalization.L("settings.web.braveKey", "Brave Search API key"), "brave_key", true);
                 card = Card(SakuraLocalization.L("settings.comfy.title", "ComfyUI image generation"));
                 var comfyStatus = new Label(SakuraLocalization.L("settings.comfy.checking", "Checking the optional ComfyUI installer…")); comfyStatus.style.whiteSpace = WhiteSpace.Normal; card.Add(comfyStatus);
+                IVisualElementScheduledItem comfyPoll = null;
+                bool checkingComfy = false;
                 void LoadComfy()
                 {
+                    if (!alive || checkingComfy) return;
+                    comfyPoll?.Pause();
+                    checkingComfy = true;
                     backend.Api("/api/comfy/install", null, (json, error) =>
                     {
+                        checkingComfy = false;
                         if (!alive) return;
                         if (error != null) { comfyStatus.text = error; return; }
                         try
                         {
                             var data = JObject.Parse(json); var plan = data["plan"] as JObject ?? new JObject(); var state = data["state"] as JObject ?? new JObject();
-                            string phase = (string)state["phase"] ?? "idle", message = (string)state["message"] ?? "";
+                            string phase = (string)state["phase"] ?? "idle", message = (string)state["error"] ?? "";
+                            if (phase == "downloading" || phase == "checkpoint") message = state["percent"] + "%";
+                            if (phase == "downloading" || phase == "unpacking" || phase == "checkpoint")
+                                comfyPoll = comfyStatus.schedule.Execute(LoadComfy).StartingIn(1500);
                             if (plan.Value<bool?>("already") == true) comfyStatus.text = SakuraLocalization.L("settings.comfy.already", "ComfyUI is already installed at") + " " + string.Join(", ", (plan["roots"] as JArray ?? new JArray()).Values<string>()) + ".";
-                            else comfyStatus.text = SakuraLocalization.L("settings.comfy.notInstalled", "ComfyUI is not installed.") + " " + ((string)plan["note"] ?? "About 2 GB download and 7 GB unpacked.") + (plan["problems"] is JArray problems && problems.Count > 0 ? " " + string.Join(" ", problems.Values<string>()) : "") + (phase == "idle" ? "" : " · " + phase + (message.Length > 0 ? ": " + message : ""));
+                            else comfyStatus.text = (plan.Value<bool?>("partial") == true ? "" : SakuraLocalization.L("settings.comfy.notInstalled", "ComfyUI is not installed.") + " ") + ((string)plan["note"] ?? "About 2 GB download and 7 GB unpacked.") + (plan["problems"] is JArray problems && problems.Count > 0 ? " " + string.Join(" ", problems.Values<string>()) : "") + (phase == "idle" ? "" : " · " + phase + (message.Length > 0 ? ": " + message : ""));
                         }
                         catch (Exception) { comfyStatus.text = SakuraLocalization.L("settings.comfy.unreadable", "The ComfyUI installer returned an unreadable response."); }
                     });
                 }
                 AddButton(SakuraLocalization.L("settings.comfy.check", "Check ComfyUI installer"), LoadComfy, card);
-                AddButton(SakuraLocalization.L("settings.comfy.install", "Install ComfyUI (about 2 GB)"), () => backend.Api("/api/comfy/install", new JObject { ["consent"] = true }.ToString(), (json, error) =>
+                AddButton(SakuraLocalization.L("settings.comfy.install", "Install ComfyUI (up to 4.2 GB)"), () => backend.Api("/api/comfy/install", new JObject { ["consent"] = true }.ToString(), (json, error) =>
                 {
                     if (!alive) return;
-                    comfyStatus.text = error ?? SakuraLocalization.L("settings.comfy.started", "ComfyUI download started. Progress is checked by refreshing this card.");
+                    if (error != null) comfyStatus.text = error; else LoadComfy();
                 }), card);
-                AddButton(SakuraLocalization.L("settings.comfy.cancel", "Cancel ComfyUI download"), () => backend.Api("/api/comfy/install/cancel", "{}", (json, error) => { if (alive) comfyStatus.text = error ?? SakuraLocalization.L("settings.comfy.cancelled", "ComfyUI install cancelled. Partial files are kept for resume."); }), card);
+                AddButton(SakuraLocalization.L("settings.comfy.cancel", "Cancel ComfyUI download"), () => backend.Api("/api/comfy/install/cancel", "{}", (json, error) => { if (!alive) return; if (error != null) comfyStatus.text = error; else LoadComfy(); }), card);
                 LoadComfy();
             }
             else if (selected == "Voice")

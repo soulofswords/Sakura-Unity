@@ -65,3 +65,5 @@ TestResults/
 # Generated Linux PMX plugin staged by the native build workflow
 /Packages/com.yohawing.mmd-loader/Runtime/Plugins/Linux/
 /Packages/com.yohawing.mmd-loader/Runtime/Plugins/Linux.meta
+
+TestResults-*.xml

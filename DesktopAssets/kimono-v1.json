@@ -1,0 +1,262 @@
+{
+ "Body_CalfR": [
+  -4992,
+  -11
+ ],
+ "Body_CalfL": [
+  -756,
+  -963
+ ],
+ "Hair1_WaveOuterR": [
+  -3082,
+  -7124
+ ],
+ "Hair1_WaveInnerR": [
+  -3059,
+  -7598
+ ],
+ "Hair1_WaveInnerL": [
+  -2432,
+  -7598
+ ],
+ "Hair1_WaveOuterL": [
+  -2265,
+  -6641
+ ],
+ "Body_ThighR": [
+  -3586,
+  -549
+ ],
+ "Body_ThighL": [
+  -3723,
+  -541
+ ],
+ "Kimono_OuterFoldR": [
+  -5374,
+  -30
+ ],
+ "Kimono_CraneR": [
+  -2344,
+  -56
+ ],
+ "Kimono_CraneL": [
+  -4055,
+  -939
+ ],
+ "Kimono_OuterFoldL": [
+  -5043,
+  -457
+ ],
+ "KimonoL_TrainInner": [
+  -1482,
+  -1456
+ ],
+ "KimonoR_TrainInner": [
+  451,
+  -1315
+ ],
+ "KimonoR_TrainOuter": [
+  -341,
+  -1885
+ ],
+ "KimonoL_TrainOuter": [
+  -671,
+  -2055
+ ],
+ "Body_UpperArmL": [
+  -545,
+  -2375
+ ],
+ "Body_UpperArmR": [
+  473,
+  -2304
+ ],
+ "Kimono_HemL": [
+  -1471,
+  -1941
+ ],
+ "KimonoR_DrapeOuter": [
+  23,
+  -2027
+ ],
+ "KimonoR_DrapeInner": [
+  495,
+  -2068
+ ],
+ "KimonoL_DrapeInner": [
+  436,
+  -2027
+ ],
+ "KimonoL_DrapeOuter": [
+  273,
+  -2110
+ ],
+ "Body_ForearmR": [
+  -1843,
+  -1991
+ ],
+ "Body_ForearmL": [
+  398,
+  -2110
+ ],
+ "Kimono_HemR": [
+  376,
+  -2310
+ ],
+ "Body_Waist": [
+  464,
+  -719
+ ],
+ "Body_FootR": [
+  -137,
+  -857
+ ],
+ "Body_FootL": [
+  -1894,
+  -1556
+ ],
+ "KimonoR_Sleeve": [
+  -489,
+  -2866
+ ],
+ "KimonoL_Sleeve": [
+  -631,
+  -2659
+ ],
+ "Fit_KimonoR_Hand": [
+  -2406,
+  26
+ ],
+ "Kimono_HipR": [
+  -7451,
+  973
+ ],
+ "Kimono_HipL": [
+  -7286,
+  1203
+ ],
+ "Fit_KimonoL_Hand": [
+  -6402,
+  967
+ ],
+ "KimonoR_Cuff": [
+  -227,
+  -2150
+ ],
+ "KimonoL_Cuff": [
+  1082,
+  -2269
+ ],
+ "Body_Bust": [
+  -129,
+  -383
+ ],
+ "Body_Hips": [
+  -3656,
+  419
+ ],
+ "KimonoR_Shoulder": [
+  -957,
+  -2987
+ ],
+ "KimonoL_Shoulder": [
+  -1009,
+  -2936
+ ],
+ "Fit_Kimono_BodiceR": [
+  -1428,
+  -2041
+ ],
+ "Fit_Kimono_BodiceL": [
+  -2661,
+  -1416
+ ],
+ "Kimono_BodiceR": [
+  -1340,
+  -1972
+ ],
+ "Kimono_BodiceL": [
+  -2602,
+  -1292
+ ],
+ "Body_Collar": [
+  -115,
+  -939
+ ],
+ "Kimono_ObiR": [
+  -5367,
+  958
+ ],
+ "Kimono_Knot": [
+  -479,
+  -2828
+ ],
+ "Kimono_ObiL": [
+  -183,
+  -2881
+ ],
+ "Kimono_Tassels": [
+  -7011,
+  -85
+ ],
+ "Body_HandR": [
+  -3919,
+  -1510
+ ],
+ "Kimono_GetaR": [
+  -5607,
+  -1215
+ ],
+ "Kimono_GetaL": [
+  -1528,
+  -2391
+ ],
+ "Kimono_LapelR": [
+  521,
+  -3401
+ ],
+ "Kimono_LapelL": [
+  482,
+  -3312
+ ],
+ "Kimono_AnkleR": [
+  -5149,
+  -1506
+ ],
+ "Kimono_AnkleL": [
+  -5185,
+  -1483
+ ],
+ "Body_HandL": [
+  -1319,
+  -1661
+ ],
+ "Body_Neck": [
+  -2268,
+  -2593
+ ],
+ "Fit_Kimono_Neck": [
+  -4462,
+  -1250
+ ],
+ "Kimono_Neck": [
+  208,
+  -1827
+ ],
+ "Fit_Kimono_ShoulderL": [
+  -7658,
+  -102
+ ],
+ "Kimono_ShoulderL": [
+  -533,
+  -984
+ ],
+ "Fit_Kimono_ShoulderR": [
+  -2295,
+  -1755
+ ],
+ "Kimono_ShoulderR": [
+  -1955,
+  -1728
+ ]
+}

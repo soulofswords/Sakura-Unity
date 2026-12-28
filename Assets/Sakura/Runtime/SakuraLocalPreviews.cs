@@ -67,7 +67,7 @@ namespace Sakura.Unity
         }
 
         private static bool IsBundledSample(string relative) =>
-            relative == SakuraAvatarViewport.SampleAvatar || relative == SakuraAvatarViewport.AppleSampleAvatar;
+            relative == SakuraAvatarViewport.SampleAvatar;
 
         private Task<string> FindCacheFile(string relative)
         {
@@ -297,7 +297,7 @@ namespace Sakura.Unity
             {
                 string folder = source;
                 string relative = card.Path;
-                string path = relative == SakuraAvatarViewport.SampleAvatar || relative == SakuraAvatarViewport.AppleSampleAvatar
+                string path = relative == SakuraAvatarViewport.SampleAvatar
                     ? ResolvePreviewPath(folder, relative)
                     : await Task.Run(() => ResolvePreviewPath(folder, relative), token);
                 token.ThrowIfCancellationRequested();

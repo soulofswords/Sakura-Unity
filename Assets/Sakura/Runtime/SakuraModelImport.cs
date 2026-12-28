@@ -192,7 +192,95 @@ namespace Sakura.Unity
             uint ReadDimension(int offset) => (uint)bytes[offset] << 24 | (uint)bytes[offset + 1] << 16 | (uint)bytes[offset + 2] << 8 | bytes[offset + 3];
         }
 
-        public static GameObject LoadLive2D(string path)
+        // The shared 4K texture retains all outfits. These meshes use original
+        // 8192-space texels packed into a second 2048 sheet with top-left offsets.
+        private static void ApplyMascotDetails(CubismModel model, List<Object> owned)
+        {
+#if UNITY_EDITOR || UNITY_STANDALONE
+#if UNITY_EDITOR
+            string folder = Path.Combine(Application.dataPath, "..", "DesktopAssets");
+#else
+            string folder = Path.Combine(Application.streamingAssetsPath, "Sakura");
+#endif
+            var offsets = JObject.Parse(File.ReadAllText(Path.Combine(folder, "kimono-v1.json")));
+            var changes = new List<(CubismRenderer renderer, Vector2[] uv)>();
+            foreach (var renderer in model.GetComponentsInChildren<CubismRenderer>(true))
+            {
+                var drawable = renderer.Drawable;
+                if (drawable == null || !(offsets[drawable.Id] is JArray shift)) continue;
+                if (renderer.Mesh == null || drawable.TextureIndex != 0 || shift.Count != 2)
+                    throw new InvalidDataException("Invalid detail mesh " + drawable.Id);
+                var uv = drawable.VertexUvs;
+                var delta = new Vector2((int)shift[0], -(int)shift[1] - 6144) / 2048f;
+                for (int i = 0; i < uv.Length; i++)
+                {
+                    uv[i] = uv[i] * 4f + delta;
+                    if (uv[i].x < 0 || uv[i].x > 1 || uv[i].y < 0 || uv[i].y > 1)
+                        throw new InvalidDataException("Invalid UV for " + drawable.Id);
+                }
+                changes.Add((renderer, uv));
+            }
+            if (changes.Count != offsets.Count || changes.Count == 0)
+                throw new InvalidDataException("Mascot mesh IDs do not match the detail atlas.");
+            byte[] bytes = File.ReadAllBytes(Path.Combine(folder, "kimono-v1.png"));
+            Live2DTexturePixels(bytes, 2048L * 2048);
+            var sheet = new Texture2D(2, 2, TextureFormat.RGBA32, true, false)
+                { name = "Sakura Kimono", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear };
+            owned.Add(sheet);
+            if (!ImageConversion.LoadImage(sheet, bytes, true) || sheet.width != 2048 || sheet.height != 2048)
+                throw new InvalidDataException("Invalid mascot detail texture.");
+            foreach (var (renderer, uv) in changes)
+            {
+                // Cubism alternates buffers as the avatar moves. Update both once.
+                renderer.Mesh.uv = uv;
+                renderer.SwapMeshes();
+                try { renderer.Mesh.uv = uv; }
+                finally { renderer.SwapMeshes(); }
+                renderer.MainTexture = sheet;
+            }
+            Debug.Log($"[Sakura] Applied mascot detail texture to {changes.Count} meshes.");
+#endif
+        }
+
+        // Preserve Cubism mask keywords. Its batcher groups drawables by material.
+        static void ApplyStarterFinish(CubismModel model, List<Object> owned)
+        {
+            var shader = Resources.Load<Shader>("Sakura/MascotFinish");
+            if (!shader || !shader.isSupported) { Debug.LogWarning("[Sakura] Mascot shader unavailable."); return; }
+            // Only the costume and back hair use the optional finish shader.
+            var cache = new Dictionary<(Material, int, string), Material>();
+            foreach (var renderer in model.GetComponentsInChildren<CubismRenderer>(true))
+            {
+                if (renderer.Drawable == null) continue;
+                string id = renderer.Drawable.Id;
+                int style = id.StartsWith("Kimono", StringComparison.Ordinal) ? 8
+                    : id.StartsWith("Hair", StringComparison.Ordinal) || id.StartsWith("Bangs_", StringComparison.Ordinal) ? 9
+                    : id == "Body_Neck" || id == "Body_Collar" || id.StartsWith("Body_UpperArm", StringComparison.Ordinal)
+                        || id.StartsWith("Fit_Kimono_", StringComparison.Ordinal) ? 10 : 0;
+                if (style == 0) continue;
+                var original = renderer.DrawMaterial;
+                if (!original || original.shader.name != "Unlit/BlendMode/CompatibleBlend") continue;
+                var key = (original, style, style == 8 || style == 10 || style == 11 ? "" : id);
+                if (!cache.TryGetValue(key, out var material))
+                {
+                    material = new Material(original) { shader = shader, name = "Sakura finish " + style };
+                    material.shaderKeywords = original.shaderKeywords;
+                    material.SetFloat("_Finish", style);
+                    if (key.Item3.Length != 0 && style != 13)
+                    {
+                        var map = renderer.Mesh.uv;
+                        var low = Vector2.Min(map[0],map[map.Length-1]);
+                        var high = Vector2.Max(map[0],map[map.Length-1]);
+                        material.SetVector("_Tile", new Vector4(low.x,low.y,high.x,high.y));
+                    }
+                    cache.Add(key, material);
+                    owned.Add(material);
+                }
+                renderer.DrawMaterial = material;
+            }
+        }
+
+        public static GameObject LoadLive2D(string path, bool mascot = false)
         {
             if (new FileInfo(path).Length > 8L * 1024 * 1024) throw new InvalidDataException("The Live2D model manifest exceeds 8 MB.");
             string folder = Path.GetDirectoryName(path);
@@ -231,6 +319,12 @@ namespace Sakura.Unity
                     .Select(masks => string.Join("|", masks.Select(mask => mask.Id).OrderBy(id => id))).Distinct().Count();
                 var maskController = model.GetComponent<CubismMaskTextureController>();
                 if (maskController != null && maskGroups > 36) maskController.RenderTextureCount = (maskGroups + 31) / 32;
+                if (mascot)
+                {
+                    try { ApplyMascotDetails(model, owned); }
+                    catch (Exception e) { Debug.LogWarning("[Sakura] Mascot detail unavailable: " + e.Message); }
+                }
+                if (mascot) ApplyStarterFinish(model, owned);
                 owned.Add(model.Moc);
                 var resources = model.gameObject.AddComponent<SakuraImportedAssets>();
                 resources.Owned.AddRange(owned);

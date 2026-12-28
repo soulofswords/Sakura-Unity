@@ -501,8 +501,16 @@ namespace Sakura.Unity
             });
         }
 
+        private SakuraIdleMotion speechPosture;
         private void StartClip(AudioClip clip, string text, int playback, bool releasePendingReply, string mood)
         {
+            if (Companion && Backend.Quiet)
+            {
+                Destroy(clip);
+                if (releasePendingReply) Backend.ReleasePendingReply();
+                return;
+            }
+            speaker.pitch = Companion ? ReplyPitch(mood) : 1f;
             Debug.Log("[Sakura] speech playing " + clip.length.ToString("0.00") + "s " + clip.frequency + "Hz, listener volume " + AudioListener.volume + " mute " + AudioListener.pause);
             speaker.clip = clip;
             speaker.Play();
@@ -517,6 +525,13 @@ namespace Sakura.Unity
             StartCoroutine(CompletePlayback(playback));
         }
 
+        internal static float ReplyPitch(string mood)
+        {
+            if (mood == "happy" || mood == "excited" || mood == "amused") return 1.025f;
+            if (mood == "sad" || mood == "concerned") return .98f;
+            return 1f;
+        }
+
         private void ApplySpeechFace(string mood, int playback)
         {
             var viewport = GetComponent<SakuraAvatarViewport>();
@@ -529,7 +544,11 @@ namespace Sakura.Unity
                 try
                 {
                     string choice = Newtonsoft.Json.Linq.JObject.Parse(json).Value<string>("avatar_emotion") ?? "auto";
-                    if (expressions.SetReplyMood(choice == "auto" ? mood : choice, speaker.clip.length - speaker.time))
+                    var selected = choice == "auto" ? mood : choice;
+                    float remaining = (speaker.clip.length - speaker.time) / speaker.pitch;
+                    speechPosture = viewport.AvatarRoot?.GetComponent<SakuraIdleMotion>();
+                    if (speechPosture != null) speechPosture.SpeakMood(selected, remaining);
+                    if (expressions.SetReplyMood(selected, remaining))
                         speechExpressions = expressions;
                 }
                 catch (Newtonsoft.Json.JsonException) { }
@@ -642,6 +661,8 @@ namespace Sakura.Unity
             captionPages = Array.Empty<string>();
             if (speechExpressions != null) speechExpressions.StopReplyMood();
             speechExpressions = null;
+            if (speechPosture != null) speechPosture.SpeakMood(null, 0);
+            speechPosture = null;
             if (speaker == null) return;
             speaker.Stop(); var clip = speaker.clip; speaker.clip = null;
             if (clip != null) Destroy(clip);

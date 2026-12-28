@@ -7,6 +7,25 @@ using UnityEngine;
 
 namespace Sakura.Unity.Editor
 {
+    // Keep the high-resolution atlas outside Assets so it cannot enter mobile builds.
+    internal sealed class SakuraDesktopAtlas : UnityEditor.Build.BuildPlayerProcessor
+    {
+        public override void PrepareForBuild(UnityEditor.Build.BuildPlayerContext context)
+        {
+            var target = context.BuildPlayerOptions.target;
+            if (BuildPipeline.GetBuildTargetGroup(target) != BuildTargetGroup.Standalone) return;
+            string atlas = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "DesktopAssets", "Sakura4K.png"));
+            if (!File.Exists(atlas)) throw new FileNotFoundException("Missing desktop mascot atlas.", atlas);
+            context.AddAdditionalPathToStreamingAssets(atlas, "Sakura/Sakura4K.png");
+            foreach (string file in new[] { "kimono-v1.png", "kimono-v1.json" })
+            {
+                string source = Path.Combine(Path.GetDirectoryName(atlas), file);
+                if (!File.Exists(source)) throw new FileNotFoundException("Missing mascot detail sheet.", source);
+                context.AddAdditionalPathToStreamingAssets(source, "Sakura/" + file);
+            }
+        }
+    }
+
     public static class SakuraBuild
     {
         private static string OutputRoot => Environment.GetEnvironmentVariable("SAKURA_BUILD_OUTPUT")

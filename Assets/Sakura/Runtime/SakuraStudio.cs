@@ -31,6 +31,7 @@ namespace Sakura.Unity
         private VisualElement footer, chatPanel;
         private TextField chatInput;
         private Button meetingIndicator;
+        private SakuraDiscretion discretion;
         private VisualElement commandPalette;
         private InputAction commandShortcut;
         private const string LastWorkingMode = "sakura.last-working-mode";
@@ -92,6 +93,7 @@ namespace Sakura.Unity
         private Button compactMicrophone, transparencyButton;
         private Button positionLockButton, handsButton, hideControlsButton;
         private Label dockHoverLabel;
+        private event Action PickerCatalogChanged;
         private CharacterEntry[] catalog = Array.Empty<CharacterEntry>();
         private SakuraLocalPreviews thumbnailWorker;
         private string format = "PMX", search = "";
@@ -142,6 +144,7 @@ namespace Sakura.Unity
             hideShortcut = VisibilityShortcut("h", ToggleChrome);
             transparencyShortcut = VisibilityShortcut("t", () => HandleVisibilityShortcut(true));
 #endif
+            discretion ??= new SakuraDiscretion();
             Application.runInBackground = true;
             QualitySettings.vSyncCount = 0;
             var document = GetComponent<UIDocument>();
@@ -175,6 +178,7 @@ namespace Sakura.Unity
             backend.CatalogFailed += HandleCatalogFailure;
             backend.StatusChanged += SetStatus;
             backend.ReplyReceived += ReceiveReply;
+            backend.InterruptedDraft += RestoreInterruptedDraft;
             backend.StartupGreetingReceived += ReceiveStartupGreeting;
             backend.AwaitingReplyChanged += SetTyping;
             backend.ModelImported += ReceiveImportedModel;
@@ -217,8 +221,13 @@ namespace Sakura.Unity
             backend.ReplyDataReceived += ApplyAvatarReply;
             if (vtuberEdition) SwitchMode("VTuber");
             string startupModel = PlayerPrefs.GetString("sakura-selected-model", "");
-            if (!SakuraInstances.IsSecondary && !string.IsNullOrWhiteSpace(startupModel))
-                _ = LoadStartupModelAsync(startupModel);
+            if (!SakuraInstances.IsSecondary)
+            {
+                if (!string.IsNullOrWhiteSpace(startupModel))
+                    _ = LoadStartupModelAsync(SakuraAvatarViewport.StartupAvatar(startupModel));
+                else
+                    _ = LoadDefaultMascotAsync();
+            }
             backend.RefreshCatalog();
             // The Companion player starts with the same three-way chooser as the
             // desktop launcher. The standalone VTuber edition is already a single
@@ -227,11 +236,20 @@ namespace Sakura.Unity
             string[] arguments = Environment.GetCommandLineArgs();
             bool verification = arguments.Any(argument => argument == "--sakura-verify" || argument == "--sakura-verify-hold" || argument == "--sakura-verify-launch-focus");
             bool windowsStartup = arguments.Contains(SakuraWindow.WindowsStartupArgument);
-            string resumeMode = ResumeMode(PlayerPrefs.GetString(LastWorkingMode, ""), windowsStartup);
+            string resumeMode = SakuraBackend.RecoveringRenderer ? "Companion" :
+                ResumeMode(PlayerPrefs.GetString(LastWorkingMode, ""), windowsStartup);
             setupCompleted = resumeMode != null;
             if (!Application.isEditor && !verification && !vtuberEdition)
             {
-                if (setupCompleted) SwitchMode(resumeMode, remember: !windowsStartup);
+                if (setupCompleted)
+                {
+                    SwitchMode(resumeMode, remember: !windowsStartup && !SakuraBackend.RecoveringRenderer);
+                    if (SakuraBackend.RecoveringRenderer)
+                    {
+                        ShowPanel("Character");
+                        SetStatus("Recovered after a crash. Choose an avatar in Models.");
+                    }
+                }
                 else SakuraStartupChooser.Attach(this, backend, CompleteStartupSetup);
             }
             else if (!vtuberEdition)
@@ -372,6 +390,14 @@ namespace Sakura.Unity
             {
                 if (nativeWindow.Outside && evt.button == 1 && nativeWindow.IsPointerOverOutsideAvatar())
                 {
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+                    if (evt.shiftKey && nativeWindow.OutsideOnWindow)
+                    {
+                        nativeWindow.NudgeOutsidePhysics();
+                        evt.StopImmediatePropagation();
+                        return;
+                    }
+#endif
                     ReturnInside();
                     evt.StopImmediatePropagation();
                 }
@@ -1409,6 +1435,8 @@ namespace Sakura.Unity
                         }, desktop);
                     }
                     new SakuraCompanionActivity(avatarActions, panelBody);
+                    new SakuraLoungeFeeding(avatarActions, panelBody);
+                    new SakuraLoungeGames(avatarActions, panelBody);
                 }
                 else if (settingsTab == "Check-ins") checkIns.BuildPanel(panelBody);
                 else (groupChat ??= new SakuraGroupChatPanel(backend)).Attach(panelBody);
@@ -1437,8 +1465,11 @@ namespace Sakura.Unity
                 Label(SakuraLocalization.L("studio.voice.micDescription", "Speech recognition uses your saved language and recognised-voice settings. Configure the optional offline wake pack under Settings → General → Hands-free listening."), "description", inputCard);
                 new SakuraPerformancePanel(backend, viewport, voice, panelBody);
                 if (!vtuberEdition && CurrentMode == "Companion")
+                {
+                    discretion.Build(panelBody);
                     new SakuraMeetingPanel(backend, panelBody, recording => meetingIndicator.style.display =
                         recording ? DisplayStyle.Flex : DisplayStyle.None);
+                }
             }
             else if (name == "Model Settings")
             {
@@ -1723,6 +1754,7 @@ namespace Sakura.Unity
                 outsideStartActivity) { name = "outside-start-activity" };
             activities.RegisterValueChangedCallback(_ => outsideStartActivity = activities.index);
             parent.Add(activities);
+            Label("Shift + drag to move. Shift + right-click on a ledge to nudge. Right-click to come back.", "description", parent);
             Button("Go outside", GoOutside, parent);
             Label("Right-click the desktop character to return. Hold Shift and drag to move her.", "description", parent);
         }
@@ -1785,6 +1817,15 @@ namespace Sakura.Unity
 
         private void Update()
         {
+            discretion ??= new SakuraDiscretion();
+            discretion.Tick(!vtuberEdition && CurrentMode == "Companion",
+                meetingIndicator != null && meetingIndicator.style.display.value == DisplayStyle.Flex);
+            if (backend != null && backend.Quiet != discretion.Quiet)
+            {
+                backend.Quiet = discretion.Quiet;
+                Debug.Log("[Quiet] Text only: " + backend.Quiet);
+                if (backend.Quiet) voice?.StopSpeaking();
+            }
             if (nativeWindow?.Outside == true)
             {
                 if (!nativeWindow.Transparent || viewport.Loading || viewport.AvatarRoot != outsideAvatar ||
@@ -1795,13 +1836,17 @@ namespace Sakura.Unity
                     if (voice.Speaking) avatarActions.WakeDesktopNap();
                     float dt = Mathf.Min(Time.unscaledDeltaTime, .05f);
                     bool airborne = nativeWindow.OutsideAirborne;
-                    float anchor = avatarActions.UpdateDesktopPose(outsideSit && nativeWindow.OutsideOnWindow, airborne, outsideMotion, outsideIdle,
+                    float anchor = avatarActions.UpdateDesktopPose(outsideSit && nativeWindow.OutsideOnWindow, airborne, outsideMotion, outsideIdle && !discretion.Quiet,
                         nativeWindow.OutsideAttention, dt);
-                    outsideMotion = nativeWindow.UpdateOutside(anchor, outsideRoam && !avatarActions.DesktopActivityHoldsPosition,
+                    outsideMotion = nativeWindow.UpdateOutside(anchor, !discretion.Quiet && outsideRoam && !avatarActions.DesktopActivityHoldsPosition,
                         outsideWindows, dt, avatarActions.DesktopNapNeedsSpace && (!outsideSit || !nativeWindow.OutsideOnWindow));
+                    // Nudgeling-style reactions to the window physics
+                    if (nativeWindow.PhysicsState != OutsidePhysicsState.None)
+                        avatarActions.ApplyOutsidePhysics(nativeWindow.PhysicsState, nativeWindow.PhysicsPhase,
+                            nativeWindow.OutsidePhysicsRide, nativeWindow.OutsidePhysicsSide);
                 }
             }
-            checkIns.Tick(setupCompleted && nativeWindow?.Outside != true && CurrentMode == "Companion" && !vtuberEdition && !SakuraInstances.IsSecondary && Application.isFocused,
+            checkIns.Tick(!discretion.Quiet && setupCompleted && nativeWindow?.Outside != true && CurrentMode == "Companion" && !vtuberEdition && !SakuraInstances.IsSecondary && Application.isFocused,
                 backend == null || !backend.Connected || backend.Busy || backend.AwaitingReply ||
                 voice == null || voice.Speaking || voice.SpeechInputBusy || voice.InputLevel > .008f || avatarActions?.Sleeping == true,
                 ReceiveReply);
@@ -1864,9 +1909,7 @@ namespace Sakura.Unity
         {
             if (!setupCompleted && !vtuberEdition && CurrentMode != "VTuber") SwitchMode("VTuber", false);
             if (!splashDismissed) DismissSplash();
-            string sample = Application.platform == RuntimePlatform.OSXPlayer || Application.platform == RuntimePlatform.OSXEditor
-                ? SakuraAvatarViewport.AppleSampleAvatar : SakuraAvatarViewport.SampleAvatar;
-            await viewport.LoadModel(backend.SourceFolder, sample);
+            await viewport.LoadModel(backend.SourceFolder, SakuraAvatarViewport.SampleAvatar);
         }
 
         private void BuildComputerUseButton(VisualElement parent)
@@ -2058,9 +2101,10 @@ namespace Sakura.Unity
             catalogSelectionLabels.Clear();
             var card = Element("card", panelBody);
             LocalizedLabel("studio.catalog.title", "Browse characters", "card-title", card);
+            LocalizedButton("startup.trySample", "Try sample avatar",
+                () => _ = viewport.LoadModel(backend.SourceFolder, SakuraAvatarViewport.SampleAvatar), card);
             if (catalog.Length == 0 && !backend.CatalogLoading)
             {
-                LocalizedButton("startup.trySample", "Try sample avatar", () => _ = TrySampleAvatar(), card);
                 var migration = new Foldout { text = SakuraLocalization.L("studio.catalog.bringLibrary", "Bring my existing Sakura library"), value = true };
                 card.Add(migration);
                 SakuraLibraryMigrationPanel.Build(migration, backend);
@@ -2327,9 +2371,10 @@ namespace Sakura.Unity
             var scroll = new ScrollView { name = "picker-scroll" }; window.Add(scroll); scroll.AddToClassList("picker-results");
             var grid = Element("picker-grid", scroll.contentContainer);
             var pages = Element("picker-pages", window);
-            var choices = catalog.Where(entry => entry.format == kind &&
+            (CharacterEntry entry, string path)[] Choices() => catalog.Where(entry => entry.format == kind &&
                 (phoneRequestId == null || !SakuraAvatarViewport.IsLinkedCharacter(entry.path)))
                 .Select(entry => (entry, path: entry.path.Substring(entry.path.IndexOf('/') + 1))).ToArray();
+            var choices = Choices();
             string preference = "sakura-model-folder:" + kind;
             string folder = PlayerPrefs.GetString(preference, "");
             if (!choices.Any(choice => choice.path.StartsWith(folder + "/", StringComparison.OrdinalIgnoreCase))) folder = "";
@@ -2361,7 +2406,7 @@ namespace Sakura.Unity
                 }
                 tiles.InsertRange(0, folders.Select(child => ((CharacterEntry)null, child, prefix + child)));
                 if (tiles.Count == 0)
-                    Label(SakuraLocalization.L("studio.picker.empty", "No models found."), "description", grid);
+                    Label(initialCatalog && !catalogFailed ? "Still scanning your library…" : SakuraLocalization.L("studio.picker.empty", "No models found."), "description", grid);
                 page = Mathf.Clamp(page, 0, Mathf.Max(0, (tiles.Count - 1) / pageSize));
                 int first = page * pageSize, last = Math.Min(first + pageSize, tiles.Count);
                 for (int index = first; index < last; index++)
@@ -2399,6 +2444,14 @@ namespace Sakura.Unity
                     Button(SakuraLocalization.L("studio.picker.next", "Next"), () => { page++; render(); }, pages).SetEnabled(last < tiles.Count);
                 }
             };
+            void RefreshChoices()
+            {
+                choices = Choices();
+                if (!choices.Any(choice => choice.path.StartsWith(folder + "/", StringComparison.OrdinalIgnoreCase))) folder = "";
+                render();
+            }
+            PickerCatalogChanged += RefreshChoices;
+            overlay.RegisterCallback<DetachFromPanelEvent>(_ => PickerCatalogChanged -= RefreshChoices);
             IVisualElementScheduledItem searchRefresh = null;
             find.RegisterValueChangedCallback(_ =>
             {
@@ -2414,6 +2467,7 @@ namespace Sakura.Unity
             for (int i = 0; !changed && i < entries.Length; i++)
                 changed = catalog[i].path != entries[i].path || catalog[i].name != entries[i].name || catalog[i].format != entries[i].format;
             catalog = entries;
+            if (changed) PickerCatalogChanged?.Invoke();
             if (!SakuraInstances.IsSecondary)
             {
                 if (thumbnailWorker == null)
@@ -2430,9 +2484,10 @@ namespace Sakura.Unity
         private void ReceiveCatalog(CharacterEntry[] entries)
         {
             catalogFailed = false;
-            DisplayCatalog(entries);
-            if (!initialCatalog) return;
+            bool firstCatalog = initialCatalog;
             initialCatalog = false;
+            DisplayCatalog(entries);
+            if (!firstCatalog) return;
             if (!SakuraInstances.IsSecondary && !viewport.HasAvatar && !viewport.Loading)
             {
                 string preferred = PlayerPrefs.GetString("sakura-selected-model", "");
@@ -2661,6 +2716,17 @@ namespace Sakura.Unity
                 chatScroll = view.schedule.Execute(() => view.verticalScroller.value = view.verticalScroller.highValue).StartingIn(55);
             else
                 chatScroll.ExecuteLater(55);
+        }
+
+        private void RestoreInterruptedDraft(string text)
+        {
+            if (chatInput == null || string.IsNullOrWhiteSpace(text)) return;
+            if (string.IsNullOrEmpty(chatInput.value)) chatInput.value = text;
+            else
+            {
+                var button = Button("Restore interrupted message", null, messages.contentContainer);
+                button.clicked += () => { chatInput.value = SakuraVoice.AppendDraft(chatInput.value, text); button.RemoveFromHierarchy(); };
+            }
         }
 
         private void ReceiveReply(string text) { AddChatBubble(text, false); SetStatus(text); QueueChatScroll(); }
@@ -2894,6 +2960,7 @@ namespace Sakura.Unity
             backend.CatalogFailed -= HandleCatalogFailure;
             backend.StatusChanged -= SetStatus;
             backend.ReplyReceived -= ReceiveReply;
+            backend.InterruptedDraft -= RestoreInterruptedDraft;
             backend.StartupGreetingReceived -= ReceiveStartupGreeting;
             backend.AwaitingReplyChanged -= SetTyping;
             backend.ModelImported -= ReceiveImportedModel;
@@ -2902,8 +2969,34 @@ namespace Sakura.Unity
             if (voice != null) { voice.TranscriptReceived -= ReceiveUserMessage; voice.DictationReceived -= ReceiveDictation; voice.StatusChanged -= SetStatus; voice.ListeningChanged -= UpdateMicrophone; }
         }
 
+        private async Task LoadDefaultMascotAsync()
+        {
+            // Let the chooser paint first and preserve a selection from pre-Unity installs.
+            await Task.Yield();
+            if (this == null || !isActiveAndEnabled || viewport == null) return;
+            string settings = System.IO.Path.Combine(backend.SourceFolder ?? "", "settings.json");
+            string saved = "";
+            try
+            {
+                if (System.IO.File.Exists(settings))
+                {
+                    string json = await Task.Run(() => System.IO.File.ReadAllText(settings));
+                    saved = (string)Newtonsoft.Json.Linq.JObject.Parse(json)["selected_model"] ?? "";
+                }
+            }
+            catch (Exception ex) when (ex is System.IO.IOException || ex is UnauthorizedAccessException || ex is Newtonsoft.Json.JsonException)
+            {
+                Debug.LogWarning("[Sakura] Could not read the previous character selection.");
+            }
+            if (this == null || !isActiveAndEnabled || viewport == null || viewport.Loading || viewport.HasAvatar) return;
+            saved = saved.Replace('\\','/');
+            if (saved.StartsWith("models/", StringComparison.OrdinalIgnoreCase)) saved = saved.Substring(7);
+            await LoadStartupModelAsync(SakuraAvatarViewport.StartupAvatar(saved));
+        }
+
         private async Task LoadStartupModelAsync(string startupModel)
         {
+            if (SakuraBackend.RecoveringRenderer) return;
             if (viewport == null || backend == null) return;
             try
             {

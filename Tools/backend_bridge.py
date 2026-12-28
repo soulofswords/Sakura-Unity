@@ -1001,5 +1001,40 @@ def main():
     return 0
 
 
+def renderer_fault(code):
+    # Native access violation, illegal instruction, stack overflow, heap corruption,
+    # fail-fast or unhandled managed exception. Do not fight ordinary user exits.
+    return code in {0xC0000005, 0xC000001D, 0xC00000FD, 0xC0000374, 0xC0000409, 0xE0434352}
+
+
+def watch_renderer():
+    """Watch only our own Companion parent and reopen once without its saved avatar."""
+    import ctypes as c
+    import subprocess
+    kernel = c.WinDLL('kernel32', use_last_error=True)
+    kernel.OpenProcess.restype = c.c_void_p
+    handle = c.c_void_p(kernel.OpenProcess(0x101000, False, os.getppid()))
+    if not handle:
+        return
+    try:
+        exe = Path(__file__).resolve().parents[1] / 'Sakura Companion.exe'
+        name = c.create_unicode_buffer(32768)
+        size = c.c_uint(len(name))
+        if not kernel.QueryFullProcessImageNameW(handle, 0, name, c.byref(size)) or Path(name.value) != exe:
+            return
+        if kernel.WaitForSingleObject(handle, -1) != 0:
+            return
+        status = c.c_uint()
+        if kernel.GetExitCodeProcess(handle, c.byref(status)) and renderer_fault(status.value):
+            subprocess.Popen([str(exe), '--sakura-renderer-recovery', '-force-d3d11'], cwd=exe.parent)
+    finally:
+        kernel.CloseHandle(handle)
+
+
+if __name__ == '__main__' and sys.platform == 'win32' and sys.argv[1:] == ['--watch-renderer']:
+    watch_renderer()
+    raise SystemExit(0)
+
+
 if __name__ == '__main__':
     raise SystemExit(main())

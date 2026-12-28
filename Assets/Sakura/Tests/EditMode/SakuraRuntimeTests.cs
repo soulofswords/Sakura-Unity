@@ -14,6 +14,41 @@ namespace Sakura.Unity.Tests
     public sealed class SakuraRuntimeTests
     {
         [Test]
+        public void RideStopsOnDetachAndDoesNotDependOnRefreshRate()
+        {
+            float slow = 0, fast = 0;
+            for (int i = 0; i < 30; i++) slow = SakuraWindow.RideSpeed(slow, 4, 1f/30, true);
+            for (int i = 0; i < 60; i++) fast = SakuraWindow.RideSpeed(fast, 2, 1f/60, true);
+            Assert.AreEqual(slow, fast, .01f);
+            Assert.AreEqual(0, SakuraWindow.RideSpeed(fast, 400, 1f/60, false));
+            Assert.IsTrue(SakuraWindow.CanPerchOnWindow(0, 400, 510, 0, 1080, 408));
+            Assert.IsFalse(SakuraWindow.CanPerchOnWindow(0, 400, 300, 0, 1080, 408));
+            Assert.IsTrue(SakuraWindow.NarrowEdge(true, 260, 315));
+            Assert.IsFalse(SakuraWindow.NarrowEdge(false, 260, 315));
+            Assert.IsFalse(SakuraWindow.NarrowEdge(true, 340, 315));
+            Assert.LessOrEqual(SakuraWindow.OutsideMargin(315, 408), 315 * .22f);
+        }
+
+        [Test]
+        public void MeetingAndNightRulesRespectBoundaries()
+        {
+            Assert.IsTrue(SakuraDiscretion.During(22, 22, 7));
+            Assert.IsTrue(SakuraDiscretion.During(0, 22, 7));
+            Assert.IsFalse(SakuraDiscretion.During(7, 22, 7));
+            Assert.IsFalse(SakuraDiscretion.During(10, 10, 10));
+            Assert.IsTrue(SakuraDiscretion.MeetingTitle("Meet - abc-defg-hij - Chrome"));
+            Assert.IsFalse(SakuraDiscretion.MeetingTitle("Meeting notes - Notepad"));
+        }
+
+        [Test]
+        public void ReplyPostureIsBoundedAndNeutralClearsIt()
+        {
+            Assert.AreEqual(Vector3.zero, SakuraIdleMotion.MoodTilt("neutral"));
+            Assert.Less(SakuraIdleMotion.MoodTilt("happy").x, 0);
+            Assert.Greater(SakuraIdleMotion.MoodTilt("concerned").x, 0);
+        }
+
+        [Test]
         public void UnusedPmxVerticesCannotInflateBounds()
         {
             var model = new Mmd.Parser.MmdModelDefinition();
@@ -981,27 +1016,43 @@ namespace Sakura.Unity.Tests
         }
 
         [Test]
-        public void StartupSampleIsBundledAsPmx()
+        public void MascotIsDefaultWithoutOverridingImportedModels()
         {
-            var asset = Resources.Load<TextAsset>("Sakura/SampleAvatar/HumanoidSampleModel");
-            Assert.IsNotNull(asset, "The starter avatar must be available with no backend or download.");
-            CollectionAssert.AreEqual(new byte[] { 80, 77, 88, 32 }, asset.bytes.Take(4));
+            foreach (string old in new[] { null, "", "  ", "@sample/HumanoidSampleModel.pmx", "@sample/HumanoidSampleModelApple.vrm" })
+                Assert.AreEqual(SakuraAvatarViewport.SampleAvatar, SakuraAvatarViewport.StartupAvatar(old));
+            foreach (string saved in new[] { "pmx/Taffy.pmx", "vrm/Arisu.vrm", "live2d/Test.model3.json", "@linked-pmx/Test.pmx" })
+                Assert.AreEqual(saved, SakuraAvatarViewport.StartupAvatar(saved));
         }
 
         [Test]
-        public void MacSampleIsBundledAsHumanoidVrm()
+        public void DesktopMascotDetailSheetMatchesItsMapping()
         {
-            var asset = Resources.Load<TextAsset>("Sakura/SampleAvatar/HumanoidSampleModelApple");
-            Assert.That(asset, Is.Not.Null);
-            using var reader = new BinaryReader(new MemoryStream(asset.bytes));
-            Assert.That(reader.ReadUInt32(), Is.EqualTo(0x46546c67u));
-            Assert.That(reader.ReadUInt32(), Is.EqualTo(2u));
-            Assert.That(reader.ReadUInt32(), Is.EqualTo((uint)asset.bytes.Length));
-            int chunkLength = reader.ReadInt32();
-            Assert.That(reader.ReadUInt32(), Is.EqualTo(0x4e4f534au));
-            var model = JObject.Parse(System.Text.Encoding.UTF8.GetString(reader.ReadBytes(chunkLength)));
-            Assert.That(model.SelectToken("extensions.VRMC_vrm.humanoid.humanBones.head.node"), Is.Not.Null);
-            Assert.That(model.SelectToken("extensions.VRMC_vrm.humanoid.humanBones.hips.node"), Is.Not.Null);
+            string folder = Path.Combine(Application.dataPath, "..", "DesktopAssets");
+            var map = JObject.Parse(File.ReadAllText(Path.Combine(folder, "kimono-v1.json")));
+            Assert.AreEqual(65, map.Count);
+            Assert.IsNull(map["IrisR_Ring"]);
+            Assert.IsNull(map["MouthLip"]);
+            Assert.IsTrue(map.Properties().All(p => p.Value is JArray pair && pair.Count == 2));
+            Assert.IsNotNull(map["Kimono_BodiceR"]);
+            var png = File.ReadAllBytes(Path.Combine(folder, "kimono-v1.png"));
+            CollectionAssert.AreEqual(new byte[] {0,0,8,0,0,0,8,0}, png.Skip(16).Take(8));
+        }
+
+        [Test]
+        public void StartupSampleBundlesTheMascotLive2DModel()
+        {
+            var asset = Resources.Load<TextAsset>("Sakura/SampleAvatar/MascotSample");
+            Assert.IsNotNull(asset, "The starter avatar must be available with no backend or download.");
+            CollectionAssert.AreEqual(new byte[] { 80, 75, 3, 4 }, asset.bytes.Take(4));
+            using var zip = new ZipArchive(new MemoryStream(asset.bytes), ZipArchiveMode.Read);
+            Assert.IsNotNull(zip.GetEntry("Sakura.model3.json"), "The mascot settings must be bundled.");
+            Assert.IsNotNull(zip.GetEntry("Sakura.moc3"), "The mascot mesh must be bundled.");
+            Assert.IsNotNull(zip.GetEntry("Sakura.8192/texture_00.png"), "The mascot texture must be bundled.");
+            using var reader = new StreamReader(zip.GetEntry("Sakura.model3.json").Open());
+            var textures = JObject.Parse(reader.ReadToEnd())["FileReferences"]["Textures"].Values<string>().ToArray();
+            CollectionAssert.AreEqual(new[] { "Sakura.8192/texture_00.png", "master.png" }, textures);
+            foreach (var name in textures) Assert.IsNotNull(zip.GetEntry(name), name);
+            Assert.Greater(zip.Entries.Count, 100, "Expressions and motions ship with the sample.");
         }
 
         [Test]

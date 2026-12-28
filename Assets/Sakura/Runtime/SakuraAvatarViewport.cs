@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -245,29 +246,47 @@ namespace Sakura.Unity
             if (avatarCamera != null) Resize(viewportWidth, viewportHeight);
         }
 
-        public const string SampleAvatar = "@sample/HumanoidSampleModel.pmx";
-        public const string AppleSampleAvatar = "@sample/HumanoidSampleModelApple.vrm";
+        public const string SampleAvatar = "@sample/SakuraMascot/Sakura.model3.json";
 
-        private static string ResolveSampleAvatar(string relative)
+        public static string StartupAvatar(string saved) =>
+            string.IsNullOrWhiteSpace(saved) || saved == "@sample/HumanoidSampleModel.pmx" ||
+            saved == "@sample/HumanoidSampleModelApple.vrm" ? SampleAvatar : saved;
+
+        private static string ResolveSampleAvatar()
         {
-            string filename = Path.GetFileName(relative);
-            var asset = Resources.Load<TextAsset>("Sakura/SampleAvatar/" + Path.GetFileNameWithoutExtension(filename));
-            if (asset == null) throw new FileNotFoundException("The built-in sample avatar is missing.");
-            string folder = Path.Combine(Application.persistentDataPath, "sample-avatar");
+#if UNITY_EDITOR
+            string atlas = Path.Combine(Application.dataPath, "..", "DesktopAssets", "Sakura4K.png");
+#elif UNITY_STANDALONE
+            string atlas = Path.Combine(Application.streamingAssetsPath, "Sakura", "Sakura4K.png");
+#else
+            string atlas = null;
+#endif
+            bool high = atlas != null && SystemInfo.maxTextureSize >= 4096 && File.Exists(atlas);
+            string folder = Path.Combine(Application.persistentDataPath, "sample-avatar", high ? "mascot-4k" : "mascot-2k");
+            string entry = Path.Combine(folder, "Sakura.model3.json");
+            const string texture = "Sakura.8192/texture_00.png";
+            const string version = "sakura-native-20261228-03";
+            string marker = Path.Combine(folder, ".bundle-version");
+            if (File.Exists(marker) && File.ReadAllText(marker) == version && File.Exists(entry) &&
+                File.Exists(Path.Combine(folder, "Sakura.moc3")) && File.Exists(Path.Combine(folder, texture)) &&
+                File.Exists(Path.Combine(folder, "master.png")))
+                return entry;
+            var asset = Resources.Load<TextAsset>("Sakura/SampleAvatar/MascotSample");
+            if (asset == null) throw new FileNotFoundException("The built-in Sakura mascot is missing.");
             Directory.CreateDirectory(folder);
-            string model = Path.Combine(folder, filename);
-            if (!File.Exists(model))
+            string root = Path.GetFullPath(folder) + Path.DirectorySeparatorChar;
+            using var zip = new ZipArchive(new MemoryStream(asset.bytes), ZipArchiveMode.Read);
+            foreach (var item in zip.Entries)
             {
-                string temporary = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".tmp");
-                try
-                {
-                    File.WriteAllBytes(temporary, asset.bytes);
-                    try { File.Move(temporary, model); }
-                    catch (IOException) when (File.Exists(model)) { }
-                }
-                finally { File.Delete(temporary); }
+                if (item.FullName.EndsWith("/", StringComparison.Ordinal)) continue;
+                string target = Path.GetFullPath(Path.Combine(folder, item.FullName));
+                if (!target.StartsWith(root, StringComparison.Ordinal)) throw new InvalidDataException("Invalid mascot path.");
+                Directory.CreateDirectory(Path.GetDirectoryName(target));
+                if (high && item.FullName == texture) File.Copy(atlas, target, true);
+                else item.ExtractToFile(target, true);
             }
-            return model;
+            File.WriteAllText(marker, version);
+            return entry;
         }
 
         internal const string LinkedPmxPrefix = "@linked-pmx/";
@@ -279,7 +298,7 @@ namespace Sakura.Unity
 
         public static string ResolveCharacterPath(string source, string relative)
         {
-            if (relative == SampleAvatar || relative == AppleSampleAvatar) return ResolveSampleAvatar(relative);
+            if (relative == SampleAvatar) return ResolveSampleAvatar();
             if (IsLinkedCharacter(relative))
             {
                 bool live2d = relative.StartsWith(LinkedLive2DPrefix, StringComparison.Ordinal);
@@ -420,7 +439,7 @@ namespace Sakura.Unity
                 GameObject loaded;
                 if (format == "VRM") loaded = await LoadVrm(path, importToken);
                 else if (format == "PMX") loaded = await SakuraModelImport.LoadPmx(path, importToken, text => { ImportDetails = text; StatusChanged?.Invoke(text); });
-                else loaded = SakuraModelImport.LoadLive2D(path);
+                else loaded = SakuraModelImport.LoadLive2D(path, relative == SampleAvatar);
                 if (loaded == null) throw new InvalidOperationException("The importer returned no model.");
                 // A model must still appear when an optional editor/rig helper fails.
                 // Previously one missing VRM spring-bone list aborted the whole import.
@@ -431,7 +450,7 @@ namespace Sakura.Unity
                 }
                 SakuraIdleMotion motion = null;
                 Optional("idle motion", () => { motion = loaded.AddComponent<SakuraIdleMotion>(); motion.Initialize(path); });
-                Optional("expressions", () => loaded.AddComponent<SakuraAvatarExpressions>().Initialize(path, motion));
+                Optional("expressions", () => loaded.AddComponent<SakuraAvatarExpressions>().Initialize(path, motion, relative == SampleAvatar));
                 if (format != "PMX") Optional("model tools", () => SakuraModelTools.GetOrCreate(loaded, path));
                 else
                 {

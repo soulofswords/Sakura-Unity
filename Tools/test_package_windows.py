@@ -10,6 +10,27 @@ from package_windows import backend_from_package, cleanup_stale, safe_target, st
 
 
 class PackageTests(unittest.TestCase):
+    def test_failed_copy_keeps_original_and_removes_partial_file(self):
+        from package_windows import atomic_copy
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original, new = root/'installed', root/'new'
+            original.write_bytes(b'preserve')
+            new.write_bytes(b'update')
+            def fail_after_write(source, output):
+                output.write(source.read(2))
+                raise OSError('out of disk space')
+            with patch('package_windows.shutil.copyfileobj', side_effect=fail_after_write):
+                with self.assertRaises(OSError):
+                    atomic_copy(new, original)
+            self.assertEqual(original.read_bytes(), b'preserve')
+            self.assertEqual(list(root.glob('.sakura-update-*')), [])
+
+    def test_empty_manifest_components_fail_validation(self):
+        from package_windows import managed_name
+        for path in ('.', './', 'Sakura//app.py', 'Sakura/./app.py'):
+            self.assertFalse(managed_name(path), path)
+
     def test_unused_math_excluded_on_both_fresh_and_upgrade_paths(self):
         from package_windows import excluded_pillow_math
         script = Path(__file__).with_name('SakuraWindowsInstaller.iss').read_text()
@@ -30,6 +51,10 @@ class PackageTests(unittest.TestCase):
             source.mkdir()
             (payload / 'Sakura/runtime').mkdir(parents=True)
             (source / 'app.py').write_text('# current')
+            (source / 'static/fonts').mkdir(parents=True)
+            (source / 'static/fonts/dm-sans.woff2').write_bytes(b'font')
+            (source / 'static/fonts/dm-sans-OFL.txt').write_text('license')
+            (source / 'desktop_transcript.py').write_text('# new transcript module')
             for name in ('_tkinter.pyd', 'tcl86t.dll', 'tk86t.dll', 'zlib1.dll', 'python312.dll',
                          'tcl/tcl8.6/init.tcl', 'tcl/tk8.6/tk.tcl', 'Lib/site-packages/tkinter/__init__.py'):
                 file = source / 'runtime' / name
@@ -50,6 +75,17 @@ class PackageTests(unittest.TestCase):
             }))
             files = {name: path for path, name in backend_from_package(source, payload)}
             self.assertEqual(files['Sakura/app.py'], source / 'app.py')
+            self.assertIn('Sakura/static/fonts/dm-sans.woff2', files)
+            previous = json.loads(marker.read_text())
+            previous['files'].extend(['Sakura/static/fonts/dm-sans.woff2', 'Sakura/static/css/studio-polish.css'])
+            marker.write_text(json.dumps(previous))
+            (source / 'static/css').mkdir()
+            (source / 'static/css/studio-polish.css').write_text('/* updated */')
+            upgraded = {name: path for path, name in backend_from_package(source, payload)}
+            for rel in ('static/fonts/dm-sans.woff2', 'static/css/studio-polish.css'):
+                self.assertEqual(upgraded['Sakura/' + rel], source / rel)
+            self.assertIn('Sakura/static/fonts/dm-sans-OFL.txt', files)
+            self.assertEqual(files['Sakura/desktop_transcript.py'], source / 'desktop_transcript.py')
             self.assertEqual(files['Sakura/runtime/python.exe'], payload / 'Sakura/runtime/python.exe')
             self.assertEqual(files['Sakura/runtime/_tkinter.pyd'], source / 'runtime/_tkinter.pyd')
             self.assertEqual(files['Sakura/runtime/zlib1.dll'], source / 'runtime/zlib1.dll')
@@ -124,7 +160,11 @@ class PackageTests(unittest.TestCase):
             with (patch('package_windows.load_builder', return_value=builder),
                   patch('package_windows.portable_tk_records',
                         return_value={'Sakura/runtime/_tkinter.pyd': source / 'app.py'})):
-                stage(source, player, output, 'companion')
+                planned = stage(source, player, output, 'companion', dry_run=True)
+                staged = stage(source, player, output, 'companion')
+                manifest = json.loads((output/'.sakura-unity-package.json').read_text())
+                self.assertEqual(planned['files'], len(manifest['files']))
+                self.assertEqual(staged['files'], planned['files'])
                 (output/'Sakura/models').mkdir(parents=True)
                 (output/'Sakura/models/owner.pmx').write_bytes(b'owner model')
                 (output/'Sakura/desktop-profile').mkdir(parents=True)

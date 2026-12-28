@@ -89,6 +89,15 @@ namespace Sakura.Unity
         private readonly ReconnectBackoff reconnect = new ReconnectBackoff();
         private bool everConnected, recovering, shuttingDown;
         private bool startupGreetingRequested;
+        internal bool Quiet { get; set; }
+        internal event Action<string> InterruptedDraft;
+        private string recoverableText;
+        private void RestoreInterruptedText()
+        {
+            string text = recoverableText;
+            recoverableText = null;
+            if (!string.IsNullOrEmpty(text)) InterruptedDraft?.Invoke(text);
+        }
         private (string text, bool wave) pendingReply;
         private readonly ConcurrentQueue<Action> pending = new ConcurrentQueue<Action>();
 
@@ -109,6 +118,19 @@ namespace Sakura.Unity
                 return;
             }
             SourceFolder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Sakura");
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            if (!RecoveringRenderer && !SakuraInstances.IsVtuber &&
+                !Array.Exists(Environment.GetCommandLineArgs(), arg => arg.StartsWith("--sakura-verify", StringComparison.Ordinal)))
+            {
+                try
+                {
+                    string bridge = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Tools", "backend_bridge.py");
+                    using var watcher = Process.Start(new ProcessStartInfo(PythonExecutable(SourceFolder),
+                        "-I \"" + bridge + "\" --watch-renderer") { UseShellExecute = false, CreateNoWindow = true });
+                }
+                catch (Exception e) { UnityEngine.Debug.LogWarning("Renderer recovery unavailable: " + e.Message); }
+            }
+#endif
         }
 
         public static string PythonExecutable(string folder)
@@ -132,6 +154,9 @@ namespace Sakura.Unity
         {
             while (pending.TryDequeue(out var action)) action();
         }
+
+        internal static readonly bool RecoveringRenderer =
+            Array.IndexOf(Environment.GetCommandLineArgs(), "--sakura-renderer-recovery") >= 0;
 
         private void OnApplicationQuit() => shuttingDown = true;
 
@@ -511,7 +536,13 @@ namespace Sakura.Unity
                     int exitCode = -1;
                     try { exitCode = process.ExitCode; } catch (InvalidOperationException) { }
                     string failure = serverStartupError;
-                    Connected = false; Busy = false; SetAwaitingReply(false); identity = null; agentToken = null;
+                    Connected = false;
+                    if (everConnected && !shuttingDown && AwaitingReply)
+                    {
+                        RestoreInterruptedText();
+                        InterruptChat();
+                    }
+                    Busy = false; SetAwaitingReply(false); identity = null; agentToken = null;
                     process.Dispose(); server = null;
                     bool unexpected = everConnected && !shuttingDown;
                     if (unexpected && !recovering) StartCoroutine(RecoverBackend());
@@ -608,7 +639,7 @@ namespace Sakura.Unity
             int generation = chatGeneration;
             var connection = identity;
             bool IsCompanionSession() => !shuttingDown && Connected && identity == connection && Mode == "Companion";
-            bool CanSpeak() => IsCompanionSession() && generation == chatGeneration && !Busy && !AwaitingReply;
+            bool CanSpeak() => !Quiet && IsCompanionSession() && generation == chatGeneration && !Busy && !AwaitingReply;
 
             // The local backend uses the machine's time and the saved form of address.
             Api("/api/assistant/greeting", "{}", (json, error) =>
@@ -812,6 +843,7 @@ namespace Sakura.Unity
                 return true;
             }
             UnityEngine.Debug.Log($"[Sakura] chat submitted dsp={UnityEngine.AudioSettings.dspTime:F3}");
+            recoverableText = Mode == "Companion" && attachmentIds.Length == 0 ? text : null;
             bool waveWithReply = Mode == "Companion" && attachmentIds.Length == 0 && IsDirectGreeting(text);
             pendingReply = default;
             SetAwaitingReply(true);
@@ -910,6 +942,7 @@ namespace Sakura.Unity
 
         public void InterruptChat()
         {
+            recoverableText = null;
             chatGeneration++;
             chatLifetime.Cancel();
             CancelScreenReaction();
@@ -928,11 +961,12 @@ namespace Sakura.Unity
 
         private void DeliverReply(string text)
         {
+            recoverableText = null;
             SetAwaitingReply(false);
             ReplyReceived?.Invoke(text);
         }
 
-        private void ChatError(string error) { UnityEngine.Debug.LogWarning("[Sakura] chat failed: " + error); StatusChanged?.Invoke(error); DeliverReply("I could not reply: " + error); }
+        private void ChatError(string error) { RestoreInterruptedText(); UnityEngine.Debug.LogWarning("[Sakura] chat failed: " + error); StatusChanged?.Invoke(error); DeliverReply("I could not reply: " + error); }
 
         public bool ReceivePhoneReply(string text)
         {
@@ -1182,6 +1216,7 @@ namespace Sakura.Unity
                         ? "Reply received, but this exchange could not be saved." : "Ready");
                     ReplyDataReceived?.Invoke(reply);
                     if (mode != "Companion") yield break;
+                    if (Quiet) { ReleasePendingReply(); yield break; }
                     Api("/api/tts/speak", JsonUtility.ToJson(new SpeechStartRequest { text = string.IsNullOrWhiteSpace(response.speech_reply) ? response.reply : response.speech_reply }), (json, error) =>
                     {
                         if (mode != Mode || generation != chatGeneration) return;

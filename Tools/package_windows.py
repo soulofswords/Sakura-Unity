@@ -4,6 +4,7 @@ Never copies settings, memories, imported models or owner sessions from the sour
 Existing user state in a staged install is preserved on updates.
 """
 import argparse
+from contextlib import contextmanager
 import importlib.util
 import json
 import os
@@ -39,27 +40,26 @@ def safe_target(root, name):
     return result
 
 
-def atomic_copy(source, target):
+@contextmanager
+def atomic_output(target):
     target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=target.parent, prefix='.sakura-update-', delete=False) as temporary:
-        temporary_path = Path(temporary.name)
-        with source.open('rb') as incoming:
-            shutil.copyfileobj(incoming, temporary)
+    temporary = tempfile.NamedTemporaryFile(dir=target.parent, prefix='.sakura-update-', delete=False)
     try:
-        os.replace(temporary_path, target)
+        with temporary:
+            yield temporary
+        os.replace(temporary.name, target)
     finally:
-        temporary_path.unlink(missing_ok=True)
+        Path(temporary.name).unlink(missing_ok=True)
+
+
+def atomic_copy(source, target):
+    with source.open('rb') as incoming, atomic_output(target) as outgoing:
+        shutil.copyfileobj(incoming, outgoing)
 
 
 def atomic_write(target, content):
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=target.parent, prefix='.sakura-update-', delete=False) as temporary:
-        temporary_path = Path(temporary.name)
+    with atomic_output(target) as temporary:
         temporary.write(content)
-    try:
-        os.replace(temporary_path, target)
-    finally:
-        temporary_path.unlink(missing_ok=True)
 
 
 def managed_name(name):
@@ -72,6 +72,8 @@ def managed_name(name):
     if not name or "\\" in name or ":" in name or path.is_absolute() or ".." in path.parts:
         return False
     parts = path.parts
+    if not parts or path.as_posix() != name:
+        return False
     if len(parts) >= 2 and parts[0] == 'Sakura':
         blocked = ('settings.json', 'models', 'voices', 'desktop-profile', 'llm-models')
         if parts[1] in blocked:
@@ -212,6 +214,9 @@ def backend_from_package(source, payload):
         raise ValueError('The previous package lacks a complete backend runtime.')
 
     portable = portable_tk_records(source)
+    studio_assets = ('static/css/studio-polish.css',
+                     'static/fonts/bricolage-grotesque.woff2', 'static/fonts/bricolage-grotesque-OFL.txt',
+                     'static/fonts/dm-sans.woff2', 'static/fonts/dm-sans-OFL.txt')
     for name in names:
         if name in portable:
             continue
@@ -223,12 +228,15 @@ def backend_from_package(source, payload):
         updated_code = len(relative.parts) == 1 and (
             relative.suffix == '.py' or relative.name in ('sakura-project.cjs', 'sakura-project-LICENSE.txt')
         ) and current.is_file()
-        yield current if updated_code else prior, name
+        # Keep the Studio stylesheet and its local fonts in sync on upgrades.
+        updated_style = relative.as_posix() in studio_assets
+        yield current if updated_code or (updated_style and current.is_file()) else prior, name
     yield from ((file, name) for name, file in portable.items())
     for module in ('agent_box.py','agent_native.py','agent_project.py','agent_pixels.py','sakura-project.cjs','sakura-project-LICENSE.txt','agent_goal.py', 'agent_editor.py', 'agent_desktop_workflow.py', 'agent_computer_use.py', 'computer_overlay.py', 'booking_workflow.py', 'token_budget_check.py', 'mobile_desktop.py',
                    'agent_grounding.py', 'MiniSkydive-LICENSE.txt',
                    'live_reader.py', 'overlay_window.py', 'screen_reader.py', 'screen_translation.py',
-                   'comic_japanese.py', 'kokoro_cuda_worker.py'):
+                   'comic_japanese.py', 'kokoro_cuda_worker.py', 'desktop_transcript.py',
+                   *studio_assets):
         name = f'Sakura/{module}'
         if name not in names and (source / module).is_file():
             yield source / module, name
@@ -320,15 +328,8 @@ def stage(source, player, output, edition, dry_run=False, *, backend_payload=Non
         with zipfile.ZipFile(runtime_path) as runtime:
             for name, destination in runtime_files:
                 target = safe_target(output, destination)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with runtime.open(name) as incoming:
-                    with tempfile.NamedTemporaryFile(dir=target.parent, prefix='.sakura-update-', delete=False) as outgoing:
-                        temporary_path = Path(outgoing.name)
-                        shutil.copyfileobj(incoming, outgoing)
-                try:
-                    os.replace(temporary_path, target)
-                finally:
-                    temporary_path.unlink(missing_ok=True)
+                with runtime.open(name) as incoming, atomic_output(target) as outgoing:
+                    shutil.copyfileobj(incoming, outgoing)
     try:
         with settings.open('x', encoding='utf-8') as stream:
             json.dump(dict(defaults, vtuber_tracking_only=edition == 'vtuber'), stream, indent=2)
@@ -338,7 +339,7 @@ def stage(source, player, output, edition, dry_run=False, *, backend_payload=Non
     atomic_write(product, json.dumps({'edition': edition, 'display_name': executable[:-4], 'version': unity_version()}).encode('utf-8'))
     cleanup_stale(output, old_names, new_names)
     atomic_write(marker, json.dumps({**identity, 'files': sorted(new_names)}, separators=(',', ':')).encode('utf-8'))
-    return {'files': len(files), 'output': str(output), 'edition': edition}
+    return {'files': len(new_names), 'output': str(output), 'edition': edition}
 
 
 if __name__ == '__main__':

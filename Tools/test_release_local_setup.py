@@ -43,7 +43,14 @@ class LocalSetupChecks(unittest.TestCase):
               patch.object(llm.requests, 'post', calls.post)):
             model.warmup()
         self.assertEqual([item[0] for item in calls.mock_calls[:2]], ['start', 'post'])
-        self.assertNotIn('prompt', calls.post.call_args.kwargs['json'])
+        # Prime inference with a single disposable token, never chat history.
+        calls.post.assert_called_once()
+        payload = calls.post.call_args.kwargs['json']
+        self.assertEqual(payload['prompt'], 'Hi')
+        self.assertIs(payload['raw'], True)
+        self.assertEqual(payload['options'], {'num_ctx': 4096, 'num_predict': 1})
+        self.assertNotIn('messages', payload)
+        self.assertNotIn('context', payload)
 
     def test_private_ollama_survives_slow_gpu_discovery(self):
         source = Path(__file__).resolve().parents[2] / 'Sakura'

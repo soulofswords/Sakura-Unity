@@ -4,12 +4,26 @@ using UnityEngine;
 
 namespace Sakura.Unity
 {
+    internal enum OutsidePhysicsState { None, Ride, Land, Stumble, Squeeze, Rope, Peek, CornerHead }
+
     public sealed partial class SakuraWindow
     {
         public bool Outside { get; private set; }
         internal bool OutsideAirborne { get; private set; }
         internal bool OutsideOnWindow { get; private set; }
         internal Vector2 OutsideAttention { get; private set; }
+        internal OutsidePhysicsState PhysicsState { get; private set; }
+        internal float PhysicsPhase { get; private set; }
+        internal float OutsideRideVelocity { get; private set; }
+        internal float OutsidePhysicsRide { get; private set; }
+        internal float OutsidePhysicsSide { get; private set; }
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+        private bool outsideWasAirborne;
+        private float outsidePhysicsCooldown, outsideLateralSpeed;
+        private float supportShift;
+        private bool narrowRegion, squeezeLatched;
+        private float nextEdgeReaction;
+#endif
         public bool SupportsOutside => Application.platform == RuntimePlatform.WindowsPlayer;
         private const string WorkspacePin = "sakura.workspace-pinned";
         internal const float OutsideSpeedPerViewHeight = 125f / 326f;
@@ -61,6 +75,14 @@ namespace Sakura.Unity
             desktopVelocityX = desktopVelocityY = 0;
             OutsideAirborne = false;
             OutsideOnWindow = false;
+            PhysicsState = OutsidePhysicsState.None;
+            PhysicsPhase = 0;
+            outsideWasAirborne = false;
+            outsidePhysicsCooldown = 0;
+            OutsideRideVelocity = OutsidePhysicsRide = 0;
+            supportShift = 0;
+            squeezeLatched = false;
+            nextEdgeReaction = 0;
             desktopX = desktopTargetX = desktopWork.left + (desktopWork.right - desktopWork.left) * .23f;
             desktopY = desktopWork.bottom;
             desktopNextSurface = 0;
@@ -77,8 +99,14 @@ namespace Sakura.Unity
             if (!Outside) return;
             Outside = OutsideAirborne = false;
             OutsideOnWindow = false;
+            PhysicsState = OutsidePhysicsState.None;
+            PhysicsPhase = 0;
+            OutsideRideVelocity = OutsidePhysicsRide = 0;
             OutsideAttention = Vector2.zero;
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            outsideWasAirborne = false;
+            outsidePhysicsCooldown = 0;
+            supportShift = 0;
             if (!IsPlayerWindow(handle)) return;
             SetWindowRgn(handle, IntPtr.Zero, true);
             SetWindowPlacement(handle, ref outsidePlacement);
@@ -137,10 +165,12 @@ namespace Sakura.Unity
                 if (TryWorkArea(out var work)) desktopWork = work;
                 desktopDpi = Mathf.Clamp(GetDpiForWindow(handle) / 96f, 1f, 3f);
                 ResizeOutside(lyingDown);
-                RefreshOutsideSurface(windowSurfaces);
+
             }
             else ResizeOutside(lyingDown);
 
+            // Track the active edge every frame. Work area and DPI remain throttled.
+            RefreshOutsideSurface(windowSurfaces);
             float inset = desktopWidth * .5f;
             float workLeft = desktopWork.left + inset;
             float workRight = desktopWork.right - inset;
@@ -165,6 +195,8 @@ namespace Sakura.Unity
                 desktopVelocityY = Mathf.Min(desktopVelocityY, 0);
                 desktopY = Mathf.SmoothDamp(desktopY, floor, ref desktopVelocityY, .16f, 1000f * scale, dt);
             }
+            float impactSpeed = outsideWasAirborne && desktopY == floor ? Mathf.Max(0, desktopVelocityY) : 0f;
+            float lateralSpeed = outsideLateralSpeed;
             OutsideAirborne = desktopY != floor;
             if (!OutsideAirborne) desktopVelocityY = 0;
 
@@ -188,9 +220,16 @@ namespace Sakura.Unity
             {
                 desktopTargetX = Mathf.Clamp(desktopTargetX, left, right);
                 desktopX = StepOutsideWalk(desktopX, desktopTargetX, ref desktopVelocityX, speed, dt);
+                outsideLateralSpeed = Mathf.Abs(desktopVelocityX);
             }
-            else desktopVelocityX = 0;
+            else { desktopVelocityX = 0; if (!OutsideAirborne) outsideLateralSpeed = 0; }
             OutsideOnWindow = overSurface && supportWindow != IntPtr.Zero && !OutsideAirborne;
+            // Free the transparent side gutters over title bars, keeping clearance for accessories.
+            bool narrow = OutsideOnWindow && !lyingDown;
+            if (narrow != narrowRegion) { narrowRegion = narrow; ApplyOutsideRegion(); }
+
+            StepOutsidePhysics(dt, scale, speed, impactSpeed, lateralSpeed, overSurface, hovering, roam,
+                left, right, OutsideOnWindow);
 
             int x = Mathf.RoundToInt(desktopX - inset);
             int y = Mathf.Max(desktopWork.top, Mathf.RoundToInt(desktopY - (1 - Mathf.Clamp01(footOrSeatY)) * desktopHeight));
@@ -222,6 +261,15 @@ namespace Sakura.Unity
             return target;
         }
 
+        public static bool NarrowEdge(bool perched, float usableWidth, int avatarWidth) =>
+            perched && usableWidth < avatarWidth * .92f;
+
+        public static int OutsideMargin(int width, int height) =>
+            Mathf.Max(0, Mathf.Min(width / 5, (width - Mathf.RoundToInt(height * .5f)) / 2));
+
+        public static float RideSpeed(float previous, float shift, float dt, bool onEdge) =>
+            onEdge && dt > 0 ? Mathf.Lerp(previous, shift / dt, 1 - Mathf.Exp(-16f * dt)) : 0;
+
         public static bool IsOutsideModelHover(int x, int y, int width, int height) =>
             y >= height * .125f && y < height &&
             Mathf.Abs(x - width * .5f) <= Mathf.Min(width * .28f, height * .28f);
@@ -245,6 +293,7 @@ namespace Sakura.Unity
             desktopWidth = width;
             desktopHeight = height;
             desktopLastX = desktopLastY = int.MinValue;
+            narrowRegion = false;
             ApplyOutsideRegion();
         }
 
@@ -253,6 +302,7 @@ namespace Sakura.Unity
             IntPtr foreground = GetForegroundWindow();
             if (foreground != handle && foreground != IntPtr.Zero && !IsPlayerWindow(foreground))
                 desktopSurface = foreground;
+            supportShift = 0;
             var previousWindow = supportWindow;
             var previousLeft = surfaceLeft;
             var previousRight = surfaceRight;
@@ -280,6 +330,7 @@ namespace Sakura.Unity
             desktopY = surfaceTop;
             int shift = left - previousLeft;
             if (shift != right - previousRight) return;
+            supportShift = shift;
             desktopX += shift;
             desktopTargetX += shift;
         }
@@ -287,8 +338,115 @@ namespace Sakura.Unity
         private void ApplyOutsideRegion()
         {
             // Tall ears and accessories can occupy the top of the avatar camera frame.
-            var body = CreateRoundRectRgn(0, 0, desktopWidth, desktopHeight, 32, 36);
+            int margin = narrowRegion ? OutsideMargin(desktopWidth, desktopHeight) : 0;
+            var body = CreateRoundRectRgn(margin, 0, desktopWidth - margin, desktopHeight, 32, 36);
             if (body != IntPtr.Zero && SetWindowRgn(handle, body, true) == 0) DeleteObject(body);
+        }
+
+        // Nudgeling-style physics triggers
+        private void StepOutsidePhysics(float dt, float scale, float speed, float impactSpeed, float lateralSpeed,
+            bool overSurface, bool hovering, bool roam, float left, float right, bool perched)
+        {
+            outsidePhysicsCooldown = Mathf.Max(0, outsidePhysicsCooldown - dt);
+            float shift = supportShift;
+            OutsideRideVelocity = RideSpeed(OutsideRideVelocity, shift, dt, perched);
+            OutsidePhysicsRide = speed > 0 ? Mathf.Clamp(OutsideRideVelocity / (speed * 2.2f), -1f, 1f) : 0f;
+            OutsidePhysicsSide = desktopX - left < right - desktopX ? -1f : 1f;
+            float edge = Mathf.Min(desktopX - left, right - desktopX);
+            float gap = right - left;
+            bool narrow = NarrowEdge(perched, gap, desktopWidth);
+            if (!narrow) squeezeLatched = false;
+            bool landed = outsideWasAirborne && !OutsideAirborne && impactSpeed > 0;
+            bool carried = perched && Mathf.Abs(OutsideRideVelocity) > 30f * scale;
+            outsideWasAirborne = OutsideAirborne;
+
+            // A real movement or drop supersedes decorative ledge poses.
+            if (OutsideAirborne || landed || (carried && PhysicsState != OutsidePhysicsState.Ride &&
+                PhysicsState != OutsidePhysicsState.CornerHead))
+            {
+                if (PhysicsState != OutsidePhysicsState.None) EndPhysics(0);
+                if (OutsideAirborne) return;
+            }
+            switch (PhysicsState)
+            {
+                case OutsidePhysicsState.Ride:
+                    if (!carried) EndPhysics(.4f);
+                    break;
+                case OutsidePhysicsState.Land:
+                    if (PhysicsPhase > .55f) EndPhysics(.6f);
+                    break;
+                case OutsidePhysicsState.Stumble:
+                    if (PhysicsPhase > 1.2f || OutsideAirborne) EndPhysics(1.4f);
+                    break;
+                case OutsidePhysicsState.Squeeze:
+                    if (PhysicsPhase > 1.1f || gap > desktopWidth * 1.15f) EndPhysics(1.6f);
+                    break;
+                case OutsidePhysicsState.Rope:
+                    if (PhysicsPhase > 2.4f || !perched || OutsideAirborne) EndPhysics(1.2f);
+                    break;
+                case OutsidePhysicsState.Peek:
+                    if (PhysicsPhase > 1.7f) EndPhysics(1f);
+                    break;
+                case OutsidePhysicsState.CornerHead:
+                    if (PhysicsPhase > .75f) EndPhysics(2f);
+                    break;
+            }
+
+            if (PhysicsState != OutsidePhysicsState.None)
+            {
+                PhysicsPhase += dt;
+                return;
+            }
+
+            // Corner-head: a moving window jams her against the edge of its perch.
+            if (perched && Mathf.Abs(shift) > 2f && edge < desktopWidth * .13f && outsidePhysicsCooldown <= 0)
+                BeginPhysics(OutsidePhysicsState.CornerHead);
+            // Ride: a dragged window carries her along its top edge.
+            else if (carried)
+                BeginPhysics(OutsidePhysicsState.Ride);
+            // Stumble: a fast, low landing on the taskbar keeps her momentum.
+            else if (landed && impactSpeed > 480f * scale && lateralSpeed > speed * .45f)
+                BeginPhysics(OutsidePhysicsState.Stumble);
+            // Land: any real drop, onto a window or the desktop floor.
+            else if (landed && impactSpeed > 120f * scale)
+                BeginPhysics(OutsidePhysicsState.Land);
+            // Squeeze: the perching band is narrower than her body, so she shuffles in.
+            else if (narrow && roam && !squeezeLatched && outsidePhysicsCooldown <= 0)
+            {
+                squeezeLatched = true;
+                BeginPhysics(OutsidePhysicsState.Squeeze);
+            }
+            // Rope or peek: she is perched right on the corner of a window.
+            else if (perched && !hovering && outsidePhysicsCooldown <= 0 && edge < desktopWidth * .11f
+                && Time.unscaledTime >= nextEdgeReaction)
+            {
+                nextEdgeReaction = Time.unscaledTime + UnityEngine.Random.Range(7f, 14f);
+                float roll = UnityEngine.Random.value;
+                if (roll < .5f) BeginPhysics(roll < .23f ? OutsidePhysicsState.Rope : OutsidePhysicsState.Peek);
+            }
+        }
+
+        private void BeginPhysics(OutsidePhysicsState state)
+        {
+            if (System.IO.File.Exists(System.IO.Path.Combine(Application.dataPath, "..", "TEST-BUILD.txt")))
+                Debug.Log("[Outside] " + state + " position=" + desktopX + "," + desktopY);
+            PhysicsState = state;
+            PhysicsPhase = 0;
+        }
+
+        private void EndPhysics(float cooldown)
+        {
+            PhysicsState = OutsidePhysicsState.None;
+            PhysicsPhase = 0;
+            outsidePhysicsCooldown = cooldown;
+        }
+
+        // A pointer poke makes her lose her balance on the ledge.
+        internal void NudgeOutsidePhysics()
+        {
+            if (!Outside || !OutsideOnWindow) return;
+            BeginPhysics(OutsidePhysicsState.Stumble);
+            outsidePhysicsCooldown = 0;
         }
 #endif
 

@@ -175,9 +175,9 @@ namespace Sakura.Unity
             controls.style.maxHeight = new Length(34, LengthUnit.Percent);
             status.RemoveFromHierarchy(); root.Add(status);
             localHistory = history;
-            selected = (string)preferences["character"] ?? "";
-            if (selected.Length > 0) _ = SelectModel(selected);
+            selected = SakuraAvatarViewport.StartupAvatar((string)preferences["character"]);
             ShowChooser();
+            _ = SelectModel(selected);
         }
 
         private void ShowChooser()
@@ -439,6 +439,8 @@ namespace Sakura.Unity
                 else if (Application.platform == RuntimePlatform.IPhonePlayer) SakuraIosChooseModel(gameObject.name, SakuraMobileCore.MaxPackageBytes);
 #endif
             }) { text = "Import model from phone" });
+            settings.Add(new Button(() => _ = SelectModel(SakuraAvatarViewport.SampleAvatar))
+                { text = "Sakura · Live2D" });
             foreach (var entry in SakuraMobileCore.FindModels(DataRoot))
             {
                 var row = new VisualElement(); row.style.flexDirection = FlexDirection.Row; settings.Add(row);

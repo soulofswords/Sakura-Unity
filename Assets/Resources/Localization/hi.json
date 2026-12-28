@@ -1,6 +1,8 @@
 {
   "studio.lounge.desktop": "कंप्यूटर नियंत्रण",
   "studio.lounge.desktopHint": "इस पीसी पर सकुरा से आप क्या करवाना चाहते हैं, लिखें और फिर काम शुरू करें।",
+  "studio.lounge.games": "अधिक गेम",
+  "studio.lounge.feeding": "Sakura को खिचा",
   "settings.startup.title": "Windows स्टार्टअप",
   "settings.startup.run": "साइन इन करते समय Sakura खोलें",
   "settings.startup.resume": "Sakura आपके सहेजे गए AI प्रदाता और मॉडल के साथ Companion में खुलेगा।",
@@ -184,7 +186,7 @@
   "settings.comfy.already": "ComfyUI पहले से इंस्टॉल है यहाँ:",
   "settings.comfy.unreadable": "ComfyUI इंस्टॉलर ने अपठनीय प्रतिक्रिया दी।",
   "settings.comfy.check": "ComfyUI इंस्टॉलर जाँचें",
-  "settings.comfy.install": "ComfyUI इंस्टॉल करें (लगभग 2 GB)",
+  "settings.comfy.install": "ComfyUI इंस्टॉल करें (अधिकतम 4.2 GB)",
   "settings.comfy.cancel": "ComfyUI डाउनलोड रद्द करें",
   "settings.comfy.started": "ComfyUI डाउनलोड शुरू हुआ। इस कार्ड को रीफ़्रेश करके प्रगति देखें।",
   "settings.comfy.cancelled": "ComfyUI इंस्टॉल रद्द हुआ। आंशिक फ़ाइलें फिर से शुरू करने के लिए रखी गई हैं।",

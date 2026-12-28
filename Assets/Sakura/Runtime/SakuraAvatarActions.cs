@@ -447,6 +447,77 @@ namespace Sakura.Unity
             if (!desktopHeadPat) PoseDesktopArm("right", forward * .55f + across * .6f, reaction * .65f);
         }
 
+        // Nudgeling-style reactions to the window physics in SakuraWindow.
+        // ride is the signed window speed (-1..1), side the edge she is pressed against (-1 left, 1 right).
+        internal void ApplyOutsidePhysics(OutsidePhysicsState state, float phase, float ride, float side)
+        {
+            if (!desktopPose || avatar == null) return;
+            var body = avatar.transform;
+            Vector3 forward = body.TransformDirection(desktopForward);
+            Vector3 across = Vector3.Cross(Vector3.up, forward);
+            float lean = Mathf.Clamp(ride, -1f, 1f);
+            float sway = Mathf.Clamp(side, -1f, 1f);
+
+            switch (state)
+            {
+                case OutsidePhysicsState.Land:
+                    float dip = Mathf.Sin(Mathf.PI * Mathf.Clamp01(phase / .55f));
+                    TiltDesktopBone("torso", forward, 15 * dip);
+                    TiltDesktopBone("head", forward, -11 * dip);
+                    TiltDesktopBone("chest", forward, 7 * dip);
+                    PoseDesktopArm("left", across * .45f - forward * .2f, dip * .55f);
+                    PoseDesktopArm("right", -across * .45f - forward * .2f, dip * .55f);
+                    break;
+                case OutsidePhysicsState.Stumble:
+                    float recover = Mathf.Exp(-3.1f * phase);
+                    float wobble = Mathf.Sin(phase * 17f) * recover;
+                    TiltDesktopBone("torso", forward, 21 * recover + 9 * wobble);
+                    TiltDesktopBone("head", forward, -13 * recover - 8 * wobble);
+                    TiltDesktopBone("torso", across, 10 * wobble);
+                    PoseDesktopArm("left", across * .9f + Vector3.up * .35f, recover * .8f);
+                    PoseDesktopArm("right", -across * .7f + Vector3.up * .55f, recover * .8f);
+                    break;
+                case OutsidePhysicsState.Ride:
+                    float grip = Mathf.Min(1f, phase * 4f);
+                    TiltDesktopBone("torso", across, -19 * lean * grip);
+                    TiltDesktopBone("head", across, 11 * lean * grip);
+                    TiltDesktopBone("chest", forward, Mathf.Sin(phase * 7.5f) * 3.5f * Mathf.Abs(lean));
+                    PoseDesktopArm("left", across * .3f * Mathf.Sign(-lean + .001f), grip * .5f);
+                    break;
+                case OutsidePhysicsState.Squeeze:
+                    float crush = Mathf.Sin(Mathf.PI * Mathf.Clamp01(phase / 1.1f));
+                    TiltDesktopBone("torso", across, 17 * crush * sway);
+                    TiltDesktopBone("head", Vector3.up, -14 * crush * sway);
+                    TiltDesktopBone("head", across, 8 * crush * sway);
+                    TiltDesktopBone("leftArm", forward, 11 * crush);
+                    TiltDesktopBone("rightArm", forward, 13 * crush);
+                    break;
+                case OutsidePhysicsState.Rope:
+                    float swing = Mathf.Sin(phase * 3.4f) * Mathf.Min(1f, phase * 2f);
+                    TiltDesktopBone("torso", forward, -9 - 5 * swing);
+                    TiltDesktopBone("head", forward, 11 * Mathf.Sin(phase * 2.1f));
+                    TiltDesktopBone("leftThigh", across, 15 * swing);
+                    TiltDesktopBone("rightThigh", across, -15 * swing);
+                    TiltDesktopBone("leftKnee", across, 11 * Mathf.Max(0, swing));
+                    TiltDesktopBone("rightKnee", across, 11 * Mathf.Max(0, -swing));
+                    break;
+                case OutsidePhysicsState.Peek:
+                    float crane = Mathf.Sin(Mathf.PI * Mathf.Clamp01(phase / 1.7f));
+                    TiltDesktopBone("torso", forward, 19 * crane);
+                    TiltDesktopBone("head", forward, 13 * crane);
+                    TiltDesktopBone("head", across, 9 * crane * sway);
+                    TiltDesktopBone("leftArm", forward, -8 * crane);
+                    body.position += forward * desktopHumanHeight * .05f * crane;
+                    break;
+                case OutsidePhysicsState.CornerHead:
+                    float bonk = Mathf.Sin(Mathf.PI * Mathf.Clamp01(phase / .75f));
+                    TiltDesktopBone("head", forward, -25 * bonk);
+                    TiltDesktopBone("torso", forward, -9 * bonk);
+                    TiltDesktopBone("head", Vector3.up, Mathf.Sin(phase * 26f) * Mathf.Exp(-5f * phase) * 9f);
+                    break;
+            }
+        }
+
         private void TiltDesktopBone(string key, Vector3 axis, float degrees)
         {
             if (bones.TryGetValue(key, out var bone))

@@ -1,6 +1,8 @@
 {
   "studio.lounge.desktop": "パソコン操作",
   "studio.lounge.desktopHint": "このパソコンでさくらにしてほしいことを入力し、タスクを開始してください。",
+  "studio.lounge.games": "もっとゲーム",
+  "studio.lounge.feeding": "さくらを食べさせる",
   "settings.startup.title": "Windows の起動",
   "settings.startup.run": "サインイン時に Sakura を開く",
   "settings.startup.resume": "保存した AI プロバイダーとモデルで Companion が開きます。",
@@ -184,7 +186,7 @@
   "settings.comfy.already": "ComfyUIはすでにインストールされています：",
   "settings.comfy.unreadable": "ComfyUIインストーラーの応答を読み取れませんでした。",
   "settings.comfy.check": "ComfyUIインストーラーを確認",
-  "settings.comfy.install": "ComfyUIをインストール（約2 GB）",
+  "settings.comfy.install": "ComfyUIをインストール（最大4.2 GB）",
   "settings.comfy.cancel": "ComfyUIのダウンロードを中止",
   "settings.comfy.started": "ComfyUIのダウンロードを開始しました。このカードを更新すると進捗を確認できます。",
   "settings.comfy.cancelled": "ComfyUIのインストールを中止しました。再開用に一部ファイルは保持されます。",
