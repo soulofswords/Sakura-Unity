@@ -639,8 +639,9 @@ namespace Sakura.Unity
                 else Text("No models installed. Add local weights below.",content,"description");
                 Button("Refresh model status",()=> { viewRevision++; Render(); },content);
                 Text("Strata",content,"card-title");
-                Text("Connect Sakura's Agent to the Strata desktop app on this PC. Connecting releases Sakura's local models first, so Strata can run with its own.",content,"description");
-                Button("Connect to Strata",()=>Request("/api/agent/strata/connect",null,data=>status.text=StrataSummary(data)),content);
+                Text("Connect Sakura's Agent to the Strata desktop app on this PC. Connecting releases Sakura's local models first, so Strata can run with its own. ComfyUI and Strata cannot both hold the GPU. Chat falls back to your saved Gemini or other API keys while Strata is unavailable.",content,"description");
+                Button("Connect to Strata",()=>Request("/api/agent/strata/connect",new JObject(),data=>status.text=StrataSummary(data)),content);
+                Button("Disconnect Strata",()=>Request("/api/agent/strata/disconnect",new JObject(),data=>status.text=StrataSummary(data)),content);
                 Button("Strata status",()=>Request("/api/agent/strata",null,data=>status.text=StrataSummary(data)),content);
                 var import = new Foldout { text = "Add local model", value = false }; content.Add(import);
                 var path = Input("GGUF model path",parent:import);
@@ -871,9 +872,16 @@ namespace Sakura.Unity
         {
             var value = data as JObject;
             if (value == null) return "Strata status unavailable.";
-            bool running = value.Value<bool?>("running") ?? false;
+            bool running = value.Value<bool?>("running") ?? value.Value<bool?>("strata_running") ?? false;
+            bool chat = value.Value<bool?>("chat_on_strata") ?? value.Value<bool?>("connected") ?? false;
             var released = (value["released"] as JArray)?.Select(entry => (string)entry).ToArray() ?? new string[0];
-            string head = running ? "Strata is running on this PC." : "Strata is not running on this PC yet.";
+            bool? ok = value.Value<bool?>("ok");
+            string head;
+            if (ok == false) head = "Strata was not connected.";
+            else if (value["running"] == null && value["strata_running"] == null && value["connected"] != null)
+                head = "Disconnected from Strata. The previous provider is restored.";
+            else head = running ? (chat ? "Strata is running and chat uses its model." : "Strata is running on this PC.")
+                                : "Strata is not running on this PC yet.";
             string extra = (string)value["message"] ?? (string)value["note"] ?? "";
             string handoff = released.Length == 0 ? "" : "\nGPU hand-off: " + string.Join("; ", released);
             return head + (string.IsNullOrWhiteSpace(extra) ? "" : "\n" + extra) + handoff;
