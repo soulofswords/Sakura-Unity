@@ -31,14 +31,16 @@ namespace Sakura.Unity
                     if (!File.Exists(reportFile)) return;
                     var report = JObject.Parse(File.ReadAllText(reportFile));
                     status.text = report.Value<string>("summary") ?? status.text; Clear();
-                    foreach (string key in new[] { "before", "after" })
+                    var files = new[] { "before", "reference", "after" }
+                        .Select(key => report.Value<string>(key))
+                        .Where(file => !string.IsNullOrEmpty(file) && Path.GetFileName(file) == file)
+                        .Select(file => Path.Combine(folder, file)).Where(File.Exists).ToList();
+                    float width = files.Count >= 3 ? 31 : 48;
+                    foreach (string full in files)
                     {
-                        string file = report.Value<string>(key);
-                        if (string.IsNullOrEmpty(file) || Path.GetFileName(file) != file) continue;
-                        string full = Path.Combine(folder, file); if (!File.Exists(full)) continue;
                         var image = SakuraPmxModel.Decode(File.ReadAllBytes(full)); images.Add(image);
                         var preview = new Image { image = image, scaleMode = ScaleMode.ScaleToFit };
-                        preview.style.width = Length.Percent(48); preview.style.height = 160; previews.Add(preview);
+                        preview.style.width = Length.Percent(width); preview.style.height = 160; previews.Add(preview);
                     }
                 }
                 catch (Exception error) { status.text = error.Message; }
@@ -100,6 +102,18 @@ namespace Sakura.Unity
             File.WriteAllText(path, report.ToString());
             Saved?.Invoke(Path.GetDirectoryName(after));
             return path;
+        }
+
+        public static string SaveReference(string json, string folder)
+        {
+            const string prefix = "data:image/png;base64,";
+            string encoded = JObject.Parse(json).Value<string>("image");
+            if (encoded == null || !encoded.StartsWith(prefix, StringComparison.Ordinal) || encoded.Length > 24000000)
+                throw new InvalidDataException("PMX Editor did not return a valid reference image.");
+            Directory.CreateDirectory(folder);
+            string file = Path.Combine(folder, "pmx-editor-reference.png");
+            File.WriteAllBytes(file, Convert.FromBase64String(encoded.Substring(prefix.Length)));
+            return file;
         }
     }
 }

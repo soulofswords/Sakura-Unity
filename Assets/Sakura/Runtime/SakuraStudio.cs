@@ -1331,7 +1331,7 @@ namespace Sakura.Unity
                 return "This character is Live2D. I opened Parameters, where you can adjust its movement controls. Bone repairs apply to PMX and VRM models.";
             }
             ShowPanel("Model Settings", "Bones");
-            if (!repair) return "I opened Model Settings → Bones. Choose Fix this bone for a specific bone, or Check & repair for eight seconds for unstable physics bones.";
+            if (!repair) return "I opened Model Settings → Bones. Choose Repair bones to self-stabilize spring physics, or Fix this bone (Freeze) for a specific bone.";
             var monitor = viewport.AvatarRoot.GetComponent<SakuraRigMonitor>();
             if (monitor == null) return "I opened Bones. The automatic physics check is unavailable for this model.";
             monitor.Check(true);

@@ -51,7 +51,26 @@ namespace Sakura.Unity.Editor
                 Write(Color.red); refresh.Invoke(model, new object[] { 0, "diffuse", "art.png" });
                 if (JsonUtility.ToJson(model.Settings) != state) throw new Exception("Texture check changed saved coloring or replacement choices.");
                 if (((Texture2D)instance.Materials[0].GetTexture("_BaseMap")).GetPixel(0, 0).g < .9f) throw new Exception("Texture check discarded the colored replacement.");
-                Debug.Log("SakuraTextureChecks PASS: valid-file reread, stale-image refresh, replacement and color preservation.");
+                var referencePng = new Texture2D(4, 4, TextureFormat.RGBA32, false);
+                try
+                {
+                    referencePng.SetPixels(Enumerable.Repeat(new Color(0, 1, 0, 1), 16).ToArray()); referencePng.Apply();
+                    string response = "{\"image\":\"data:image/png;base64," + Convert.ToBase64String(referencePng.EncodeToPNG()) + "\"}";
+                    string referenceFile = SakuraTextureDiagnostics.SaveReference(response, folder);
+                    if (Path.GetFileName(referenceFile) != "pmx-editor-reference.png" || new FileInfo(referenceFile).Length < 50)
+                        throw new Exception("PMX Editor reference screenshot was not saved.");
+                    bool rejected = false;
+                    try { SakuraTextureDiagnostics.SaveReference("{\"image\":\"not-a-png\"}", folder); }
+                    catch (InvalidDataException) { rejected = true; }
+                    if (!rejected) throw new Exception("Invalid PMX Editor reference image was accepted.");
+                    string reportFile = SakuraTextureDiagnostics.Save(Path.Combine(folder, "textures-before.png"), Path.Combine(folder, "textures-after.png"),
+                        new Newtonsoft.Json.Linq.JObject { ["reference"] = Path.GetFileName(referenceFile), ["summary"] = "Checked 1 texture reference. 1 confirmed path repairs saved." });
+                    var savedReport = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(reportFile));
+                    if (savedReport.Value<string>("reference") != "pmx-editor-reference.png" || !savedReport.Value<string>("summary").Contains("repairs saved"))
+                        throw new Exception("Texture diagnostic report lost the PMX Editor reference or repair summary.");
+                }
+                finally { UnityEngine.Object.Destroy(referencePng); }
+                Debug.Log("SakuraTextureChecks PASS: valid-file reread, stale-image refresh, replacement and color preservation, reference screenshot and report.");
                 EditorApplication.Exit(0);
             }
             catch (Exception error) { Debug.LogError(error); EditorApplication.Exit(1); }

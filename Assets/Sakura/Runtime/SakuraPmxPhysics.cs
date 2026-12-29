@@ -38,6 +38,18 @@ namespace Sakura.Unity
             binding.SetPhysicsMode(enabled ? MmdPhysicsMode.Live : MmdPhysicsMode.Off);
         }
 
+        // Rebuild the native Bullet world from the (possibly repaired) model definition and re-seed it.
+        public void Reinitialize()
+        {
+            bool enabled = Simulating;
+            try { binding?.Dispose(); } catch { }
+            binding = null; Simulating = false; Warning = null;
+            if (model == null) return;
+            reset = true; sequence = 0;
+            Initialize(model);
+            if (binding != null && !enabled) SetSimulation(false);
+        }
+
         void LateUpdate()
         {
             if (!Simulating || binding == null || model == null) return;

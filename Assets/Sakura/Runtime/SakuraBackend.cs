@@ -58,6 +58,7 @@ namespace Sakura.Unity
         public event Action<CharacterEntry[]> CachedCatalogReceived;
         public event Action CatalogFailed;
         public event Action<string> StatusChanged;
+        public void ReportStatus(string message) => StatusChanged?.Invoke(message);
         public event Action<string> ReplyReceived;
         public event Action<string> StartupGreetingReceived;
         public event Action<bool> AwaitingReplyChanged;

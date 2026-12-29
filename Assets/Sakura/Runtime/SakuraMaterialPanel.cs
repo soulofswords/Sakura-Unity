@@ -139,7 +139,7 @@ namespace Sakura.Unity
         {
             if (viewport.LoadedFormat == "Live2D") { Text("Bone controls are available for PMX and VRM models. Live2D uses authored parameters."); Button("Parameters", () => { body.Clear(); Parameters(); }); return; }
             if (tools.Bones.Count == 0) { Text("No model bones were found."); return; }
-            Text("Fix a bone in its local rest pose. Other bones can still move.");
+            Text("Use Repair bones first to stabilize spring physics without freezing. If bones still misbehave, use Fix this bone (Freeze) to hold it in its local rest pose while other bones can still move.");
             var search = new TextField("Search bones"); body.Add(search); var area = new VisualElement(); body.Add(area);
             void Populate()
             {
@@ -150,7 +150,7 @@ namespace Sakura.Unity
                 var picker = new DropdownField("Bone", indices.Select(index => index + " · " + tools.Bones[index].Name).ToList(), choice); area.Add(picker);
                 var fix = new Toggle("Fix this bone") { value = tools.IsFrozen(selected) }; area.Add(fix);
                 picker.RegisterValueChangedCallback(_ => { selected = indices[picker.index]; fix.SetValueWithoutNotify(tools.IsFrozen(selected)); });
-                fix.RegisterValueChangedCallback(change => Run(() => { tools.Freeze(selected, change.newValue); status.text = change.newValue ? "Bone fixed in its rest pose." : "Bone released."; }));
+                fix.RegisterValueChangedCallback(change => Run(() => { tools.Freeze(selected, change.newValue); status.text = change.newValue ? "Bone frozen in its rest pose (Freeze fallback)." : "Bone released."; }));
             }
             search.RegisterValueChangedCallback(_ => Populate()); Populate();
             Button("Pick bone on model", () => { status.text = "Click the model to select the strongest bone at that point."; viewport.BeginPartPick(true, index => Run(() => { if (index < 0 || index >= tools.Bones.Count) return; selected = index; search.SetValueWithoutNotify(""); Populate(); })); });

@@ -45,10 +45,18 @@ namespace Sakura.Unity
         void Preview(string file)
         {
             if (!alive) return;
-            if (previewTextures.Count == 2) { foreach (var texture in previewTextures) UnityEngine.Object.Destroy(texture); previewTextures.Clear(); previews.Clear(); }
+            if (previewTextures.Count >= 3) { foreach (var texture in previewTextures) UnityEngine.Object.Destroy(texture); previewTextures.Clear(); previews.Clear(); }
             var image = SakuraPmxModel.Decode(File.ReadAllBytes(file)); previewTextures.Add(image);
-            var preview = new Image { image = image, scaleMode = ScaleMode.ScaleToFit }; preview.style.width = Length.Percent(48); preview.style.height = 160; previews.Add(preview);
+            var preview = new Image { image = image, scaleMode = ScaleMode.ScaleToFit }; preview.style.height = 160; previews.Add(preview);
+            float width = previewTextures.Count == 3 ? 31 : 48;
+            foreach (var child in previews.Children()) ((Image)child).style.width = Length.Percent(width);
         }
+        void Report(string message)
+        {
+            if (alive) status.text = message;
+            else backend.ReportStatus(message);
+        }
+        string SaveReference(string json) => SakuraTextureDiagnostics.SaveReference(json, viewport.SnapshotDirectory);
         void Run(Action action)
         {
             if (!alive) return;
@@ -213,7 +221,7 @@ namespace Sakura.Unity
 
         void Bones()
         {
-            Text("Fix a bone in its local rest pose. Bones with the same name are listed separately by index.");
+            Text("Use Repair bones first to stabilize spring physics without freezing. If bones still misbehave, use Fix this bone (Freeze) to hold them in their local rest pose. Bones with the same name are listed separately by index.");
             var search = new TextField("Search bones"); body.Add(search); var area = new VisualElement(); body.Add(area);
             void Populate()
             {
@@ -225,7 +233,7 @@ namespace Sakura.Unity
                 var picker = new DropdownField("Bone", choices, selected); area.Add(picker);
                 var fix = new Toggle("Fix this bone") { value = model.Settings.frozen.Contains(bone) }; area.Add(fix);
                 picker.RegisterValueChangedCallback(evt => { bone = indices[picker.index]; fix.SetValueWithoutNotify(model.Settings.frozen.Contains(bone)); });
-                fix.RegisterValueChangedCallback(evt => Run(() => { model.Freeze(bone, evt.newValue); status.text = evt.newValue ? "Bone fixed in its rest pose." : "Bone released."; }));
+                fix.RegisterValueChangedCallback(evt => Run(() => { model.Freeze(bone, evt.newValue); status.text = evt.newValue ? "Bone frozen in its rest pose (Freeze fallback)." : "Bone released."; }));
             }
             search.RegisterValueChangedCallback(_ => Populate()); Populate();
             Button("Pick bone on model",() => Run(() =>
@@ -311,23 +319,36 @@ namespace Sakura.Unity
             }), body);
             Button("Take appearance snapshot / open PMX Editor", () => Run(() =>
             {
-                Preview(viewport.SaveSnapshot("appearance")); backend.RunPmxTool("editor", viewport.LoadedModelPath, (json, error) => status.text = error ?? "Snapshot saved. The selected model was sent to PMX Editor for comparison.");
+                string path = viewport.LoadedModelPath;
+                float[] direction = viewport.EditorDirection();
+                Preview(viewport.SaveSnapshot("appearance"));
+                status.text = "Capturing the selected model in PMX Editor…";
+                backend.RunPmxTool("reference", path, (json, error) =>
+                {
+                    if (!alive || model == null || viewport.Pmx != model || viewport.LoadedModelPath != path) return;
+                    if (error != null) { Report("Unity snapshot saved. PMX Editor reference failed: " + error); return; }
+                    try { Preview(SaveReference(json)); Report("Unity snapshot and PMX Editor reference screenshot saved locally for comparison."); }
+                    catch (Exception failure) { Report("Unity snapshot saved. PMX Editor reference failed: " + failure.Message); }
+                }, direction);
             }), body);
             Button("Match appearance from PMX Editor", () => Run(() =>
             {
+                string path = viewport.LoadedModelPath;
+                float[] direction = viewport.EditorDirection();
                 status.text = "Capturing the selected model in PMX Editor…";
                 Preview(viewport.SaveSnapshot("appearance-before"));
-                backend.RunPmxTool("reference", viewport.LoadedModelPath, async (json, error) =>
+                backend.RunPmxTool("reference", path, async (json, error) =>
                 {
-                    if (model == null || viewport.Pmx != model) return;
+                    if (!alive || model == null || viewport.Pmx != model || viewport.LoadedModelPath != path) return;
                     try
                     {
                         if (error != null) throw new InvalidOperationException(error);
-                        status.text = await SakuraPmxAppearance.Match(viewport, json, text => status.text = text);
+                        Preview(SaveReference(json));
+                        Report(await SakuraPmxAppearance.Match(viewport, json, text => { if (alive) status.text = text; }));
                         Preview(await viewport.SaveSnapshotNextFrame("appearance-after")); if (alive) Render();
                     }
-                    catch (Exception failure) { status.text = failure.Message; }
-                }, viewport.EditorDirection());
+                    catch (Exception failure) { Report(failure.Message); }
+                }, direction);
             }), body);
             if (s.previousMatch?.Length == 8)
                 Button("Undo automatic appearance match", () => Run(() =>
@@ -341,7 +362,8 @@ namespace Sakura.Unity
         {
             if (diagnosing || !alive || model == null || model != viewport.Pmx || model.AppearanceMatching) return;
             diagnosing = true;
-            bool Current() => alive && model != null && viewport.Pmx == model;
+            string path = viewport.LoadedModelPath;
+            bool Current() => !string.IsNullOrEmpty(path) && viewport.Pmx != null && viewport.LoadedModelPath == path;
             void RequireCurrent() { if (!Current()) throw new InvalidOperationException("Model changed. Run the texture check on the selected model."); }
             Task<string> Api(string route, JObject payload)
             {
@@ -351,8 +373,8 @@ namespace Sakura.Unity
             }
             try
             {
-                string path = viewport.LoadedModelPath;
-                string before = null;
+                string before = null; string referenceImage = null;
+                var issues = new JArray();
                 if (compareAppearance)
                 {
                     before = await viewport.SaveTextureDiagnosticSnapshot("textures-before"); RequireCurrent(); Preview(before);
@@ -367,7 +389,6 @@ namespace Sakura.Unity
                 var report = JObject.Parse(await Api("/api/models/texture-diagnose", new JObject { ["model"] = path, ["slots"] = slots })); RequireCurrent();
                 var results = report["slots"] as JArray ?? throw new InvalidDataException("Texture diagnosis returned no references.");
                 int repaired = 0;
-                var issues = new JArray();
                 foreach (var item in results)
                 {
                     RequireCurrent();
@@ -386,31 +407,51 @@ namespace Sakura.Unity
                         await Api("/api/models/texture-material", new JObject { ["model"] = path, ["material"] = material, ["slot"] = slot, ["texture"] = resolved }); RequireCurrent(); repaired++;
                     }
                 }
+                bool reloaded = false;
+                if (repaired > 0)
+                {
+                    // RefreshTexture only swaps the GPU texture. A full reload is required so the importer
+                    // re-prepares the artwork and recomputes MMD alpha cutout / transparency classification.
+                    status.text = "Reloading the model with " + repaired + " repaired texture path(s)…";
+                    var framing = viewport.PluginPosition();
+                    await viewport.LoadModel(backend.SourceFolder, path); RequireCurrent();
+                    reloaded = true;
+                    if (viewport.LastImportError != null) issues.Add("Model reload after repairs: " + viewport.LastImportError);
+                    else viewport.PluginMove(framing);
+                }
+                string appearanceOutcome = null;
                 if (compareAppearance)
                 {
-                    status.text = "Texture paths checked. Comparing rendered appearance with PMX Editor…";
+                    status.text = "Texture paths checked. Capturing PMX Editor reference and comparing appearance…";
+                    float[] direction = viewport.EditorDirection();
                     var reference = new TaskCompletionSource<string>();
-                    backend.RunPmxTool("reference", path, (json, error) => { if (error == null) reference.TrySetResult(json); else reference.TrySetException(new InvalidOperationException(error)); }, viewport.EditorDirection());
+                    backend.RunPmxTool("reference", path, (json, error) => { if (error == null) reference.TrySetResult(json); else reference.TrySetException(new InvalidOperationException(error)); }, direction);
                     try
                     {
                         string json = await reference.Task; RequireCurrent();
-                        report["appearance"] = await SakuraPmxAppearance.Match(viewport, json, text => { if (Current()) status.text = text; }); RequireCurrent();
+                        referenceImage = SaveReference(json); report["reference"] = Path.GetFileName(referenceImage); Preview(referenceImage);
+                        appearanceOutcome = await SakuraPmxAppearance.Match(viewport, json, text => { if (alive) status.text = text; }); RequireCurrent();
+                        report["appearance"] = appearanceOutcome;
                     }
-                    catch (Exception error) { RequireCurrent(); issues.Add("PMX Editor appearance comparison: " + error.Message); }
+                    catch (Exception error) { RequireCurrent(); appearanceOutcome = "PMX Editor appearance comparison failed: " + error.Message; issues.Add(appearanceOutcome); }
                 }
                 var loaded = SakuraTextureDiagnostics.Inspect(viewport.AvatarRoot);
                 foreach (var issue in (JArray)loaded["issues"]) issues.Add(issue);
-                report["checked"] = results.Count; report["repaired"] = repaired; report["issues"] = issues; report["loadedImages"] = loaded["checked"];
+                report["checked"] = results.Count; report["repaired"] = repaired; report["reloaded"] = reloaded; report["issues"] = issues; report["loadedImages"] = loaded["checked"];
+                string summary = "Checked all " + results.Count + " texture references. " + repaired + " confirmed path repairs saved"
+                    + (reloaded ? " and applied by reloading the model." : ".")
+                    + (appearanceOutcome != null ? " " + appearanceOutcome : "")
+                    + (issues.Count == 0 ? " No missing or unreadable textures detected." : " Needs attention: " + string.Join(" ", issues.Values<string>()))
+                    + (compareAppearance ? " Snapshots, PMX Editor reference and report saved locally for this model." : "");
+                report["summary"] = summary;
                 if (compareAppearance)
                 {
                     string after = await viewport.SaveTextureDiagnosticSnapshot("textures-after"); RequireCurrent(); Preview(after);
                     SakuraTextureDiagnostics.Save(before, after, report);
                 }
-                status.text = "Checked all " + results.Count + " texture references. " + repaired + " confirmed path repairs saved. "
-                    + (issues.Count == 0 ? "No missing or unreadable textures detected." : "Needs attention: " + string.Join(" ", issues.Values<string>()))
-                    + (compareAppearance ? " Snapshots and report saved locally for this model." : "");
+                Report(summary);
             }
-            catch (Exception failure) { if (Current()) status.text = failure.Message; }
+            catch (Exception failure) { if (Current()) Report(failure.Message); }
             finally { diagnosing = false; }
         }
     }

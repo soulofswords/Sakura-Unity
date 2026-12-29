@@ -49,6 +49,8 @@ namespace Sakura.Unity
         [Serializable] sealed class Profile
         {
             public VrmSpringSettings vrmSprings = new VrmSpringSettings();
+            public VrmSpringSettings springBackup;
+            public bool springsRepaired;
             public List<PartSettings> parts = new List<PartSettings>();
             public List<string> frozen = new List<string>();
             public List<ParameterSettings> parameters = new List<ParameterSettings>();
@@ -137,6 +139,7 @@ namespace Sakura.Unity
             profile.parts ??= new List<PartSettings>(); profile.frozen ??= new List<string>(); profile.parameters ??= new List<ParameterSettings>();
             profile.effects ??= new EffectSettings();
             profile.vrmSprings ??= new VrmSpringSettings();
+            if (profile.springsRepaired && profile.springBackup == null) profile.springsRepaired = false;
             ApplyVrmSprings();
             profile.live2D ??= new SakuraLive2DSettings();
             try { profile.live2D.Validate(); }
@@ -306,22 +309,42 @@ namespace Sakura.Unity
         }
         public bool HasVrmSprings => vrm != null && vrmSpringBase.Count > 0;
         public VrmSpringSettings VrmSprings => profile.vrmSprings;
+        public bool SpringsRepaired => profile.springsRepaired;
         public void SetVrmSprings(float stiffness, float gravity, float drag)
         {
             Finite(stiffness); Finite(gravity); Finite(drag);
             profile.vrmSprings = new VrmSpringSettings { stiffness = Mathf.Clamp(stiffness, 0, 2), gravity = Mathf.Clamp(gravity, 0, 2), drag = Mathf.Clamp(drag, 0, 2) };
             ApplyVrmSprings(); Save();
         }
+        // Damp unstable VRM spring chains without freezing them, and re-seed the spring-bone runtime.
+        public void ApplyRepairSprings()
+        {
+            if (!HasVrmSprings) return;
+            if (!profile.springsRepaired)
+                profile.springBackup = new VrmSpringSettings { stiffness = profile.vrmSprings.stiffness, gravity = profile.vrmSprings.gravity, drag = profile.vrmSprings.drag };
+            profile.springsRepaired = true;
+            profile.vrmSprings = new VrmSpringSettings { stiffness = .75f, gravity = .5f, drag = 1.6f };
+            ApplyVrmSprings(); RebuildSprings(); Save();
+        }
+        public void RestoreRepairSprings(VrmSpringSettings backup = null)
+        {
+            if (!profile.springsRepaired && backup == null) return;
+            profile.springsRepaired = false;
+            profile.vrmSprings = backup ?? profile.springBackup ?? new VrmSpringSettings();
+            profile.springBackup = null;
+            ApplyVrmSprings(); RebuildSprings(); Save();
+        }
         void ApplyVrmSprings()
         {
             if (vrm == null) return;
             var settings = profile.vrmSprings ?? new VrmSpringSettings();
+            float dragFloor = settings.drag > 1f ? Mathf.Min(.85f, .4f + (settings.drag - 1f) * .6f) : 0;
             foreach (var pair in vrmSpringBase)
             {
                 var joint = pair.Key; if (joint == null) continue;
                 joint.m_stiffnessForce = pair.Value.stiffness * settings.stiffness;
                 joint.m_gravityPower = pair.Value.gravity * settings.gravity;
-                joint.m_dragForce = Mathf.Clamp01(pair.Value.drag * settings.drag);
+                joint.m_dragForce = Mathf.Clamp01(Mathf.Max(pair.Value.drag * settings.drag, dragFloor));
             }
         }
         public void SetPartVisible(int index, bool visible)
