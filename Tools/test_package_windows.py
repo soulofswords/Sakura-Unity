@@ -54,6 +54,11 @@ class PackageTests(unittest.TestCase):
             (source / 'static/fonts').mkdir(parents=True)
             (source / 'static/fonts/dm-sans.woff2').write_bytes(b'font')
             (source / 'static/fonts/dm-sans-OFL.txt').write_text('license')
+            (source / 'static/assets').mkdir(parents=True)
+            (source / 'static/js').mkdir(parents=True)
+            (source / 'static/assets/agent.html').write_text('<html>new agent</html>')
+            (source / 'static/js/agent-workspace.js').write_text('// new strata card')
+            (source / 'strata_bridge.py').write_text('# new strata bridge')
             (source / 'desktop_transcript.py').write_text('# new transcript module')
             for name in ('_tkinter.pyd', 'tcl86t.dll', 'tk86t.dll', 'zlib1.dll', 'python312.dll',
                          'tcl/tcl8.6/init.tcl', 'tcl/tk8.6/tk.tcl', 'Lib/site-packages/tkinter/__init__.py'):
@@ -71,10 +76,18 @@ class PackageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 list(backend_from_package(source, payload))
             marker.write_text(json.dumps({
-                'format': 1, 'files': ['Sakura/app.py', 'Sakura/runtime/python.exe', 'Sakura/runtime/_tkinter.pyd']
+                'format': 1, 'files': ['Sakura/app.py', 'Sakura/runtime/python.exe', 'Sakura/runtime/_tkinter.pyd',
+                                       'Sakura/static/assets/agent.html', 'Sakura/static/js/agent-workspace.js']
             }))
+            (payload / 'Sakura/static/assets').mkdir(parents=True)
+            (payload / 'Sakura/static/js').mkdir(parents=True)
+            (payload / 'Sakura/static/assets/agent.html').write_text('<html>old agent</html>')
+            (payload / 'Sakura/static/js/agent-workspace.js').write_text('// old workspace')
             files = {name: path for path, name in backend_from_package(source, payload)}
             self.assertEqual(files['Sakura/app.py'], source / 'app.py')
+            self.assertEqual(files['Sakura/strata_bridge.py'], source / 'strata_bridge.py')
+            self.assertEqual(files['Sakura/static/assets/agent.html'], source / 'static/assets/agent.html')
+            self.assertEqual(files['Sakura/static/js/agent-workspace.js'], source / 'static/js/agent-workspace.js')
             self.assertIn('Sakura/static/fonts/dm-sans.woff2', files)
             previous = json.loads(marker.read_text())
             previous['files'].extend(['Sakura/static/fonts/dm-sans.woff2', 'Sakura/static/css/studio-polish.css'])

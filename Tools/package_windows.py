@@ -217,6 +217,9 @@ def backend_from_package(source, payload):
     studio_assets = ('static/css/studio-polish.css',
                      'static/fonts/bricolage-grotesque.woff2', 'static/fonts/bricolage-grotesque-OFL.txt',
                      'static/fonts/dm-sans.woff2', 'static/fonts/dm-sans-OFL.txt')
+    # Agent workspace UI is served by the backend and must not stay frozen on an older install.
+    agent_assets = ('static/assets/agent.html', 'static/js/agent-workspace.js')
+    synced_assets = (*studio_assets, *agent_assets)
     for name in names:
         if name in portable:
             continue
@@ -228,15 +231,16 @@ def backend_from_package(source, payload):
         updated_code = len(relative.parts) == 1 and (
             relative.suffix == '.py' or relative.name in ('sakura-project.cjs', 'sakura-project-LICENSE.txt')
         ) and current.is_file()
-        # Keep the Studio stylesheet and its local fonts in sync on upgrades.
-        updated_style = relative.as_posix() in studio_assets
+        # Keep the Studio stylesheet, local fonts and Agent workspace UI in sync on upgrades.
+        updated_style = relative.as_posix() in synced_assets
         yield current if updated_code or (updated_style and current.is_file()) else prior, name
     yield from ((file, name) for name, file in portable.items())
     for module in ('agent_box.py','agent_native.py','agent_project.py','agent_pixels.py','sakura-project.cjs','sakura-project-LICENSE.txt','agent_goal.py', 'agent_editor.py', 'agent_desktop_workflow.py', 'agent_computer_use.py', 'computer_overlay.py', 'booking_workflow.py', 'token_budget_check.py', 'mobile_desktop.py',
                    'agent_grounding.py', 'MiniSkydive-LICENSE.txt',
                    'live_reader.py', 'overlay_window.py', 'screen_reader.py', 'screen_translation.py',
                    'comic_japanese.py', 'kokoro_cuda_worker.py', 'desktop_transcript.py',
-                   *studio_assets):
+                   'strata_bridge.py',
+                   *synced_assets):
         name = f'Sakura/{module}'
         if name not in names and (source / module).is_file():
             yield source / module, name
