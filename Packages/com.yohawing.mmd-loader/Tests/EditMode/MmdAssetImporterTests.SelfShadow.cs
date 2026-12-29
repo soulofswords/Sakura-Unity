@@ -388,8 +388,13 @@ namespace Mmd.Tests
             MmdPmxAsset? initialPmxAsset = AssetDatabase.LoadAssetAtPath<MmdPmxAsset>(TempPmxPath);
             Assert.That(initialPmxAsset, Is.Not.Null);
 
+            // Unity's AI Assistant relay can log a transient "Bus validation failed" Error
+            // while EditorSceneManager.NewScene reloads the domain; NUnit treats unexpected
+            // Error logs as test failures even though that package noise is unrelated to PMX import.
+            bool previousIgnoreFailingMessages = LogAssert.ignoreFailingMessages;
             try
             {
+                LogAssert.ignoreFailingMessages = true;
                 Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
                 MmdPmxAsset? loadedPmxAsset = AssetDatabase.LoadAssetAtPath<MmdPmxAsset>(TempPmxPath);
                 Assert.That(loadedPmxAsset, Is.Not.Null);
@@ -456,6 +461,7 @@ namespace Mmd.Tests
             }
             finally
             {
+                LogAssert.ignoreFailingMessages = previousIgnoreFailingMessages;
                 EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             }
         }

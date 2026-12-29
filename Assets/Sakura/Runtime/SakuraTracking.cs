@@ -99,7 +99,7 @@ namespace Sakura.Unity
         bool phoneLinkEnabled, phoneCommandPending;
         float nextPoll, lastFrame = -100, nextCamera;
         float nextPhoneCommandPoll;
-        WebCamTexture camera;
+        new WebCamTexture camera;
         Texture2D cameraPixels;
         Color32[] trackingPixels;
         JObject sample;

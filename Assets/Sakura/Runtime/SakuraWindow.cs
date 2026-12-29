@@ -60,8 +60,11 @@ namespace Sakura.Unity
                 throw new InvalidOperationException($"Could not update Windows startup settings ({result}).");
         }
 #endif
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+        // Invoked from SakuraWindowTransparency.Update() only in the Windows player.
         public event Action<bool> VisibilityShortcut;
         public event Action CommandShortcut;
+#endif
         public Vector2Int DisplayWorkArea
         {
             get

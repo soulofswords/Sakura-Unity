@@ -2948,8 +2948,10 @@ namespace Sakura.Unity
             commandShortcut?.Dispose();
             hideShortcut?.Dispose();
             transparencyShortcut?.Dispose();
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
             if (nativeWindow != null) nativeWindow.VisibilityShortcut -= HandleVisibilityShortcut;
             if (nativeWindow != null) nativeWindow.CommandShortcut -= HandleCommandShortcut;
+#endif
             panelMotion?.Pause();
             chromeMotion?.Pause();
             splashAnimation?.Pause();

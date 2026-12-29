@@ -36,7 +36,7 @@ namespace Sakura.Unity
         private Card active;
         private CancellationTokenSource cancellation;
         private GameObject previewModel;
-        private Camera camera;
+        private new Camera camera;
         private RenderTexture texture;
         private bool closed, portrait;
         private int revision;

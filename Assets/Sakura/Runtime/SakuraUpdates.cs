@@ -16,7 +16,8 @@ namespace Sakura.Unity
         private const string Latest = "https://api.github.com/repos/" + Repository + "/releases/latest";
         private const string AutoKey = "sakura.updates.automatic";
         private bool checking, failed, checkedOnce;
-        private string tag, download;
+        private new string tag;
+        private string download;
         private event Action Changed;
         private static string L(string key) => SakuraLocalization.L("settings.updates." + key);
 
